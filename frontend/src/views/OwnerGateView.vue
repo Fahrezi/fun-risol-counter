@@ -24,6 +24,14 @@ async function submit() {
     const res = await api.verifySecret(secret.value)
     if (res.ok) {
       router.push('/owner')
+    } else if (res.lockedUntil) {
+      const until = new Date(res.lockedUntil).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+      errorMsg.value = `Terlalu banyak percobaan salah. Coba lagi jam ${until}.`
+    } else if (typeof res.attemptsLeft === 'number') {
+      errorMsg.value = `Kata rahasia salah. Sisa percobaan: ${res.attemptsLeft}.`
     } else {
       errorMsg.value = 'Kata rahasia salah.'
     }

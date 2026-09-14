@@ -11,7 +11,7 @@ const router = useRouter()
       <p class="mb-5 text-[0.95rem] font-semibold text-ink">
         Sesi kamu tidak ditemukan atau sudah habis. Masuk dulu pakai kata rahasia.
       </p>
-      <button type="button" class="btn-primary" @click="router.replace('/yang-punya')">
+      <button type="button" class="btn-primary" @click="router.replace('/yang-punya-login-disini')">
         Ke Halaman Masuk
       </button>
     </div>

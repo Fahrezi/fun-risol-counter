@@ -155,12 +155,6 @@ function rankClass(idx: number) {
     class="min-h-svh bg-cream pt-4 px-3.5 pb-22.5 sm:pt-5 sm:px-5 sm:pb-25"
   >
     <header class="max-w-180 mx-auto mb-5 flex items-center gap-4">
-      <router-link
-        to="/"
-        class="text-ink font-extrabold no-underline border-[2.5px] border-ink bg-white px-3 py-1.5 shadow-[4px_4px_0_#000]"
-      >
-        &larr; Beranda
-      </router-link>
       <h1 class="text-[1.3rem] font-black uppercase m-0">Tanggungan Akhirat</h1>
     </header>
 

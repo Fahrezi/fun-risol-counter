@@ -73,7 +73,10 @@ export const api = {
     request<Customer>('/customers', { method: 'POST', body: JSON.stringify(data) }),
 
   verifySecret: (value: string) =>
-    request<{ ok: boolean }>('/auth/verify', { method: 'POST', body: JSON.stringify({ value }) }),
+    request<{ ok: boolean; attemptsLeft?: number; lockedUntil?: string }>('/auth/verify', {
+      method: 'POST',
+      body: JSON.stringify({ value }),
+    }),
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
   checkSession: () => request<{ ok: boolean }>('/auth/me'),
 

@@ -63,6 +63,8 @@ app.use(
 
 const SESSION_COOKIE = 'mmdg_session';
 const SESSION_TTL_SECONDS = 7 * 24 * 3600;
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_SECONDS = 3600;
 
 async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
@@ -98,16 +100,52 @@ async function rolloverStock(db: D1Database): Promise<string> {
 // --- auth ---
 
 app.post('/auth/verify', async (c) => {
+  const ip = c.req.header('CF-Connecting-IP') ?? 'unknown';
+  const now = new Date();
+
+  const attemptRow = await c.env.DB.prepare(
+    'SELECT attempts, locked_until FROM login_attempts WHERE ip = ?',
+  )
+    .bind(ip)
+    .first<{ attempts: number; locked_until: string | null }>();
+
+  if (attemptRow?.locked_until && new Date(attemptRow.locked_until).getTime() > now.getTime()) {
+    return c.json({ ok: false, lockedUntil: attemptRow.locked_until });
+  }
+
   const body = await c.req.json<{ value?: string }>().catch(() => ({}) as { value?: string });
   const row = await c.env.DB.prepare('SELECT secret_hash FROM settings WHERE id = 1').first<{
     secret_hash: string;
   }>();
   const inputHash = await sha256Hex(body.value ?? '');
   const ok = !!row && row.secret_hash === inputHash;
-  if (!ok) return c.json({ ok: false });
+
+  if (!ok) {
+    const attempts = (attemptRow?.attempts ?? 0) + 1;
+    const lockedOut = attempts >= MAX_LOGIN_ATTEMPTS;
+    const lockedUntil = lockedOut
+      ? new Date(now.getTime() + LOGIN_LOCKOUT_SECONDS * 1000).toISOString()
+      : null;
+
+    await c.env.DB.prepare(
+      `INSERT INTO login_attempts (ip, attempts, locked_until) VALUES (?, ?, ?)
+       ON CONFLICT(ip) DO UPDATE SET attempts = excluded.attempts, locked_until = excluded.locked_until`,
+    )
+      .bind(ip, lockedOut ? 0 : attempts, lockedUntil)
+      .run();
+
+    return c.json({
+      ok: false,
+      attemptsLeft: lockedOut ? 0 : MAX_LOGIN_ATTEMPTS - attempts,
+      lockedUntil,
+    });
+  }
+
+  if (attemptRow) {
+    await c.env.DB.prepare('DELETE FROM login_attempts WHERE ip = ?').bind(ip).run();
+  }
 
   const token = crypto.randomUUID();
-  const now = new Date();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000);
   await c.env.DB.prepare('INSERT INTO sessions (token, created_at, expires_at) VALUES (?, ?, ?)')
     .bind(token, now.toISOString(), expiresAt.toISOString())

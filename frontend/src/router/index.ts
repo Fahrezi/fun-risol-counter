@@ -1,5 +1,4 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import HomeView from '../views/HomeView.vue'
 import OwnerGateView from '../views/OwnerGateView.vue'
 import BuyerView from '../views/BuyerView.vue'
 import OrderView from '../views/OrderView.vue'
@@ -13,9 +12,14 @@ import { isLoggedIn } from '../lib/auth'
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
-    { path: '/', name: 'home', component: HomeView, meta: { bare: true } },
-    { path: '/yang-punya', name: 'owner-gate', component: OwnerGateView, meta: { bare: true } },
-    { path: '/yang-beli', name: 'buyer', component: BuyerView, meta: { bare: true } },
+    { path: '/', name: 'home', component: BuyerView, meta: { bare: true } },
+    { path: '/yang-beli', redirect: '/' },
+    {
+      path: '/yang-punya-login-disini',
+      name: 'owner-gate',
+      component: OwnerGateView,
+      meta: { bare: true },
+    },
     { path: '/owner', name: 'order', component: OrderView, meta: { requiresOwner: true } },
     {
       path: '/owner/history',

@@ -27,7 +27,7 @@ async function confirmLogout() {
     queryClient.clear()
     loggingOut.value = false
     logoutConfirmOpen.value = false
-    router.push('/yang-punya')
+    router.push('/yang-punya-login-disini')
   }
 }
 </script>
