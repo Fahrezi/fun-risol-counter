@@ -75,6 +75,7 @@ export const api = {
   verifySecret: (value: string) =>
     request<{ ok: boolean }>('/auth/verify', { method: 'POST', body: JSON.stringify({ value }) }),
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
+  checkSession: () => request<{ ok: boolean }>('/auth/me'),
 
   getStock: () => request<FoodStock[]>('/stock'),
   setStock: (foodId: string, qty: number) =>

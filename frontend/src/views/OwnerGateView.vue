@@ -2,15 +2,15 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
-import { hasSessionCookie } from '../lib/auth'
+import { isLoggedIn } from '../lib/auth'
 
 const secret = ref('')
 const errorMsg = ref('')
 const submitting = ref(false)
 const router = useRouter()
 
-onMounted(() => {
-  if (hasSessionCookie()) router.replace('/owner')
+onMounted(async () => {
+  if (await isLoggedIn()) router.replace('/owner')
 })
 
 async function submit() {

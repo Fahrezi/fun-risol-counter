@@ -1,5 +1,10 @@
-export const SESSION_COOKIE = 'mmdg_session'
+import { api } from './api'
 
-export function hasSessionCookie(): boolean {
-  return document.cookie.split('; ').some((entry) => entry.startsWith(`${SESSION_COOKIE}=`))
+export async function isLoggedIn(): Promise<boolean> {
+  try {
+    const res = await api.checkSession()
+    return res.ok
+  } catch {
+    return false
+  }
 }

@@ -8,7 +8,7 @@ import DashboardView from '../views/DashboardView.vue'
 import CustomerNewView from '../views/CustomerNewView.vue'
 import StockView from '../views/StockView.vue'
 import ForbiddenView from '../views/ForbiddenView.vue'
-import { hasSessionCookie } from '../lib/auth'
+import { isLoggedIn } from '../lib/auth'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -45,8 +45,8 @@ const router = createRouter({
   ],
 })
 
-router.beforeEach((to) => {
-  if (to.meta.requiresOwner && !hasSessionCookie()) {
+router.beforeEach(async (to) => {
+  if (to.meta.requiresOwner && !(await isLoggedIn())) {
     return '/forbidden'
   }
 })

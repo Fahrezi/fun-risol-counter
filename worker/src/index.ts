@@ -124,6 +124,17 @@ app.post('/auth/verify', async (c) => {
   return c.json({ ok: true });
 });
 
+app.get('/auth/me', async (c) => {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (!token) return c.json({ ok: false });
+
+  const row = await c.env.DB.prepare('SELECT expires_at FROM sessions WHERE token = ?')
+    .bind(token)
+    .first<{ expires_at: string }>();
+  const ok = !!row && new Date(row.expires_at).getTime() > Date.now();
+  return c.json({ ok });
+});
+
 app.post('/auth/logout', async (c) => {
   const token = getCookie(c, SESSION_COOKIE);
   if (token) {
