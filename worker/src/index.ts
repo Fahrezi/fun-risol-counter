@@ -23,6 +23,8 @@ interface OrderRow {
   list_name: string;
   total: number;
   created_at: string;
+  status: string;
+  payment_method: string | null;
   items_json: string | null;
 }
 
@@ -328,7 +330,7 @@ app.get('/stock/history', async (c) => {
 // --- orders ---
 
 const ORDERS_SELECT = `
-  SELECT o.id, o.list_name, o.total, o.created_at,
+  SELECT o.id, o.list_name, o.total, o.created_at, o.status, o.payment_method,
     (SELECT json_group_array(json_object(
         'foodId', oi.food_id, 'name', oi.name, 'price', oi.price, 'qty', oi.qty))
      FROM order_items oi WHERE oi.order_id = o.id) AS items_json
@@ -342,6 +344,8 @@ function rowToOrder(row: OrderRow) {
     items: (row.items_json ? JSON.parse(row.items_json) : []) as OrderItemJson[],
     total: row.total,
     createdAt: row.created_at,
+    status: row.status,
+    paymentMethod: row.payment_method,
   };
 }
 
@@ -414,6 +418,28 @@ app.post('/orders', async (c) => {
   await c.env.DB.batch(statements);
 
   return c.json(order);
+});
+
+app.patch('/orders/:id/status', async (c) => {
+  const id = c.req.param('id');
+  const body = await c.req.json<{ status?: string; paymentMethod?: string | null }>();
+
+  if (body.status !== 'pending' && body.status !== 'settled') {
+    return c.json({ message: 'status must be pending or settled' }, 400);
+  }
+  if (body.status === 'settled' && !body.paymentMethod?.trim()) {
+    return c.json({ message: 'paymentMethod required when status is settled' }, 400);
+  }
+
+  const existing = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ message: 'Order not found' }, 404);
+
+  const paymentMethod = body.status === 'settled' ? (body.paymentMethod ?? null) : null;
+  await c.env.DB.prepare('UPDATE orders SET status = ?, payment_method = ? WHERE id = ?')
+    .bind(body.status, paymentMethod, id)
+    .run();
+
+  return c.json({ id, status: body.status, paymentMethod });
 });
 
 app.delete('/orders/:id', async (c) => {

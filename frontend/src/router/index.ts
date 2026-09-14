@@ -6,6 +6,7 @@ import HistoryView from '../views/HistoryView.vue'
 import DashboardView from '../views/DashboardView.vue'
 import CustomerNewView from '../views/CustomerNewView.vue'
 import StockView from '../views/StockView.vue'
+import OrderStatusView from '../views/OrderStatusView.vue'
 import ForbiddenView from '../views/ForbiddenView.vue'
 import { isLoggedIn } from '../lib/auth'
 
@@ -43,6 +44,12 @@ const router = createRouter({
       path: '/owner/stock',
       name: 'stock',
       component: StockView,
+      meta: { requiresOwner: true },
+    },
+    {
+      path: '/owner/status',
+      name: 'order-status',
+      component: OrderStatusView,
       meta: { requiresOwner: true },
     },
     { path: '/forbidden', name: 'forbidden', component: ForbiddenView, meta: { bare: true } },

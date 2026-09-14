@@ -10,6 +10,15 @@ const queryClient = useQueryClient()
 
 const logoutConfirmOpen = ref(false)
 const loggingOut = ref(false)
+const menuOpen = ref(false)
+
+const NAV_ITEMS = [
+  { to: '/owner', label: 'Pesanan' },
+  { to: '/owner/history', label: 'Riwayat' },
+  { to: '/owner/status', label: 'Status Pesanan' },
+  { to: '/owner/dashboard', label: 'Dashboard' },
+  { to: '/owner/stock', label: 'Stok' },
+]
 
 function requestLogout() {
   logoutConfirmOpen.value = true
@@ -56,40 +65,47 @@ async function confirmLogout() {
           Keluar
         </button>
       </div>
-      <nav class="flex gap-1.5 bg-white p-[5px] border-[3px] border-ink shadow-[4px_4px_0_#000]">
-        <router-link
-          to="/owner"
-          exact-active-class="bg-accent"
-          class="px-3 sm:px-4 py-2 no-underline text-ink font-extrabold text-[0.78rem] sm:text-[0.85rem] uppercase"
-        >
-          Pesanan
-        </router-link>
-        <router-link
-          to="/owner/history"
-          exact-active-class="bg-accent"
-          class="px-3 sm:px-4 py-2 no-underline text-ink font-extrabold text-[0.78rem] sm:text-[0.85rem] uppercase"
-        >
-          Riwayat
-        </router-link>
-        <router-link
-          to="/owner/dashboard"
-          exact-active-class="bg-accent"
-          class="px-3 sm:px-4 py-2 no-underline text-ink font-extrabold text-[0.78rem] sm:text-[0.85rem] uppercase"
-        >
-          Dashboard
-        </router-link>
-        <router-link
-          to="/owner/stock"
-          exact-active-class="bg-accent"
-          class="px-3 sm:px-4 py-2 no-underline text-ink font-extrabold text-[0.78rem] sm:text-[0.85rem] uppercase"
-        >
-          Stok
-        </router-link>
-      </nav>
+      <button
+        type="button"
+        class="flex items-center gap-2 bg-white border-[3px] border-ink px-3.5 py-2 text-ink font-extrabold text-[0.78rem] sm:text-[0.85rem] uppercase cursor-pointer shadow-[4px_4px_0_#000] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none"
+        @click="menuOpen = true"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18">
+          <path
+            d="M3 6h18M3 12h18M3 18h18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+          />
+        </svg>
+        Menu
+      </button>
     </header>
     <main>
       <router-view />
     </main>
+
+    <div v-if="menuOpen" class="modal-overlay" @click.self="menuOpen = false">
+      <div class="modal-box">
+        <div class="modal-head">
+          <h3>Menu</h3>
+          <button type="button" class="modal-close" @click="menuOpen = false">X</button>
+        </div>
+        <ul class="list-none m-0 p-0 flex flex-col gap-2.5">
+          <li v-for="item in NAV_ITEMS" :key="item.to">
+            <router-link
+              :to="item.to"
+              exact-active-class="bg-accent"
+              class="block border-2 border-ink px-3.5 py-2.5 text-ink font-extrabold text-[0.9rem] uppercase no-underline bg-white"
+              @click="menuOpen = false"
+            >
+              {{ item.label }}
+            </router-link>
+          </li>
+        </ul>
+      </div>
+    </div>
 
     <div v-if="logoutConfirmOpen" class="modal-overlay" @click.self="cancelLogout">
       <div class="modal-box">

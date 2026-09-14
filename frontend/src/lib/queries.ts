@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { MaybeRefOrGetter } from 'vue'
-import { api, type Food } from './api'
+import { api, type Food, type OrderStatus } from './api'
 
 export const queryKeys = {
   foods: ['foods'] as const,
@@ -74,6 +74,15 @@ export function useDeleteOrderMutation() {
       qc.invalidateQueries({ queryKey: queryKeys.orders })
       qc.invalidateQueries({ queryKey: queryKeys.stock })
     },
+  })
+}
+
+export function useUpdateOrderStatusMutation() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (vars: { id: string; status: OrderStatus; paymentMethod?: string | null }) =>
+      api.updateOrderStatus(vars.id, { status: vars.status, paymentMethod: vars.paymentMethod }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.orders }),
   })
 }
 

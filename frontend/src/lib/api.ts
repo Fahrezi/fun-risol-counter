@@ -12,12 +12,16 @@ export interface OrderItem {
   qty: number
 }
 
+export type OrderStatus = 'pending' | 'settled'
+
 export interface Order {
   id: string
   listName: string
   items: OrderItem[]
   total: number
   createdAt: string
+  status: OrderStatus
+  paymentMethod: string | null
 }
 
 export interface Customer {
@@ -67,6 +71,11 @@ export const api = {
   createOrder: (data: { listName: string; items: { foodId: string; qty: number }[] }) =>
     request<Order>('/orders', { method: 'POST', body: JSON.stringify(data) }),
   deleteOrder: (id: string) => request<{ ok: boolean }>(`/orders/${id}`, { method: 'DELETE' }),
+  updateOrderStatus: (id: string, data: { status: OrderStatus; paymentMethod?: string | null }) =>
+    request<{ id: string; status: OrderStatus; paymentMethod: string | null }>(
+      `/orders/${id}/status`,
+      { method: 'PATCH', body: JSON.stringify(data) },
+    ),
 
   getCustomers: () => request<Customer[]>('/customers'),
   createCustomer: (data: { name: string }) =>
