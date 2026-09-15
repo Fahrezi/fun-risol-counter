@@ -3,12 +3,14 @@ import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import FoodIcon from '../components/FoodIcon.vue'
 import CustomerAvatar from '../components/CustomerAvatar.vue'
+import type { Order } from '../lib/api'
 import {
   useCreateOrderMutation,
   useCustomersQuery,
   useFoodsQuery,
   useOrdersQuery,
   useStockQuery,
+  useUpdateOrderMutation,
 } from '../lib/queries'
 
 const router = useRouter()
@@ -18,6 +20,7 @@ const { data: stockData, refetch: refetchStock } = useStockQuery()
 const { data: ordersData } = useOrdersQuery()
 const { data: customersData } = useCustomersQuery()
 const createOrder = useCreateOrderMutation()
+const updateOrder = useUpdateOrderMutation()
 
 const foods = computed(() => foodsData.value ?? [])
 const stock = computed(() => stockData.value ?? [])
@@ -44,6 +47,79 @@ function stockOf(foodId: string) {
 
 function isOutOfStock(foodId: string) {
   return stockOf(foodId) <= 0
+}
+
+const todayOrders = computed(() =>
+  orders.value.filter((o) => new Date(o.createdAt).toDateString() === new Date().toDateString()),
+)
+
+const editingOrder = ref<Order | null>(null)
+const editListName = ref('')
+const editDraft = reactive<Record<string, number>>({})
+const editError = ref('')
+const editSubmitting = computed(() => updateOrder.isPending.value)
+
+function originalEditQty(foodId: string) {
+  return editingOrder.value?.items.find((i) => i.foodId === foodId)?.qty ?? 0
+}
+
+function maxEditQty(foodId: string) {
+  return stockOf(foodId) + originalEditQty(foodId)
+}
+
+function editQtyOf(foodId: string) {
+  return editDraft[foodId] ?? 0
+}
+
+function openEditOrder(o: Order) {
+  editingOrder.value = o
+  editListName.value = o.listName
+  for (const key of Object.keys(editDraft)) delete editDraft[key]
+  for (const item of o.items) editDraft[item.foodId] = item.qty
+  editError.value = ''
+}
+
+function closeEditOrder() {
+  editingOrder.value = null
+}
+
+function addToEditBasket(foodId: string) {
+  const next = editQtyOf(foodId) + 1
+  if (next > maxEditQty(foodId)) return
+  editDraft[foodId] = next
+}
+
+function decFromEditBasket(foodId: string) {
+  const next = editQtyOf(foodId) - 1
+  if (next <= 0) delete editDraft[foodId]
+  else editDraft[foodId] = next
+}
+
+const editDraftItems = computed(() =>
+  foods.value
+    .filter((f) => editQtyOf(f.id) > 0)
+    .map((f) => ({ food: f, qty: editQtyOf(f.id), subtotal: f.price * editQtyOf(f.id) })),
+)
+
+const editDraftTotal = computed(() => editDraftItems.value.reduce((sum, i) => sum + i.subtotal, 0))
+
+async function submitEditOrder() {
+  if (!editingOrder.value) return
+  editError.value = ''
+  if (!editDraftItems.value.length) {
+    editError.value = 'Pilih minimal satu makanan.'
+    return
+  }
+  try {
+    await updateOrder.mutateAsync({
+      id: editingOrder.value.id,
+      listName: editListName.value,
+      items: editDraftItems.value.map((i) => ({ foodId: i.food.id, qty: i.qty })),
+    })
+    editingOrder.value = null
+  } catch (e) {
+    editError.value = e instanceof Error ? e.message : 'Gagal menyimpan perubahan.'
+  }
 }
 
 const loyalCustomers = computed(() => {
@@ -191,6 +267,104 @@ async function submitOrder() {
       </button>
     </div>
   </section>
+
+  <section v-if="todayOrders.length" class="panel">
+    <h2 class="panel-title">Pesanan Hari Ini</h2>
+    <ul class="flex flex-col gap-3 list-none p-0 m-0">
+      <li
+        v-for="o in todayOrders"
+        :key="o.id"
+        class="bg-white border-[3px] border-ink shadow-[4px_4px_0_#000] p-3.5"
+      >
+        <div class="flex justify-between items-start gap-2 mb-1.5">
+          <strong class="wrap-break-word">{{ o.listName }}</strong>
+          <button
+            type="button"
+            class="shrink-0 icon-btn"
+            aria-label="Edit"
+            @click="openEditOrder(o)"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16">
+              <path
+                d="M4 17.25V20h2.75L16.81 9.94l-2.75-2.75L4 17.25zM18.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.5 1.5 3.75 3.75 1.5-1.5z"
+                fill="currentColor"
+              />
+            </svg>
+          </button>
+        </div>
+        <ul class="list-none p-0 m-0 mb-2 text-[0.88rem] font-semibold text-ink">
+          <li v-for="it in o.items" :key="it.foodId">{{ it.name }} x{{ it.qty }}</li>
+        </ul>
+        <div class="font-extrabold">{{ currency.format(o.total) }}</div>
+      </li>
+    </ul>
+  </section>
+
+  <div v-if="editingOrder" class="modal-overlay" @click.self="closeEditOrder">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>Edit Pesanan</h3>
+        <button type="button" class="modal-close" @click="closeEditOrder">X</button>
+      </div>
+
+      <label class="field">
+        <span>Nama Pemesan</span>
+        <input v-model="editListName" type="text" class="input-inset" />
+      </label>
+
+      <ul class="list-none p-0 m-0 mb-3 flex flex-col gap-2">
+        <li
+          v-for="f in foods"
+          :key="f.id"
+          class="flex items-center gap-3 p-2.5 bg-white border-2 border-ink"
+        >
+          <FoodIcon :icon="f.icon" :size="32" />
+          <div class="flex-1 min-w-0">
+            <div class="font-extrabold text-[0.9rem] text-ink truncate">{{ f.name }}</div>
+            <div class="text-[0.75rem] font-bold text-muted">
+              Sisa: {{ maxEditQty(f.id) - editQtyOf(f.id) }}
+            </div>
+          </div>
+          <button
+            type="button"
+            class="w-7 h-7 border-2 border-ink bg-white text-ink font-black cursor-pointer disabled:opacity-40 disabled:cursor-default"
+            :disabled="editQtyOf(f.id) <= 0"
+            @click="decFromEditBasket(f.id)"
+          >
+            -
+          </button>
+          <span class="w-6 text-center font-black">{{ editQtyOf(f.id) }}</span>
+          <button
+            type="button"
+            class="w-7 h-7 border-2 border-ink bg-white text-ink font-black cursor-pointer disabled:opacity-40 disabled:cursor-default"
+            :disabled="editQtyOf(f.id) >= maxEditQty(f.id)"
+            @click="addToEditBasket(f.id)"
+          >
+            +
+          </button>
+        </li>
+      </ul>
+
+      <div class="flex justify-between font-black border-t-2 border-ink/15 pt-2.5 mb-2 uppercase">
+        <span>Total</span>
+        <span>{{ currency.format(editDraftTotal) }}</span>
+      </div>
+      <p v-if="editError" class="error-text mt-2 mb-2">{{ editError }}</p>
+      <div class="modal-actions">
+        <button type="button" class="btn-cancel" :disabled="editSubmitting" @click="closeEditOrder">
+          Batal
+        </button>
+        <button
+          type="button"
+          class="btn-primary"
+          :disabled="editSubmitting"
+          @click="submitEditOrder"
+        >
+          Simpan Perubahan
+        </button>
+      </div>
+    </div>
+  </div>
 
   <div v-if="pickerOpen" class="modal-overlay" @click.self="closePicker">
     <div class="modal-box">

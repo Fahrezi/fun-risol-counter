@@ -420,6 +420,102 @@ app.post('/orders', async (c) => {
   return c.json(order);
 });
 
+app.patch('/orders/:id', async (c) => {
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare(
+    'SELECT id, list_name, created_at FROM orders WHERE id = ?',
+  )
+    .bind(id)
+    .first<{ id: string; list_name: string; created_at: string }>();
+  if (!order) return c.json({ message: 'Order not found' }, 404);
+
+  const today = await rolloverStock(c.env.DB);
+  if (dateJakarta(order.created_at) !== today) {
+    return c.json({ message: 'Hanya pesanan hari ini yang bisa diedit' }, 400);
+  }
+
+  const body = await c.req.json<{
+    listName?: string;
+    items?: { foodId: string; qty: number }[];
+  }>();
+  const listName = body.listName?.trim() || order.list_name;
+  const requested = (body.items ?? []).filter((i) => i.qty > 0);
+  if (!requested.length) return c.json({ message: 'items required' }, 400);
+
+  const qtyByFoodId = new Map<string, number>();
+  for (const reqItem of requested) {
+    qtyByFoodId.set(reqItem.foodId, (qtyByFoodId.get(reqItem.foodId) ?? 0) + reqItem.qty);
+  }
+
+  const { results: existingRows } = await c.env.DB.prepare(
+    'SELECT food_id, qty FROM order_items WHERE order_id = ?',
+  )
+    .bind(id)
+    .all<{ food_id: string; qty: number }>();
+  const oldQtyByFoodId = new Map(existingRows.map((r) => [r.food_id, r.qty]));
+
+  const allFoodIds = new Set([...qtyByFoodId.keys(), ...oldQtyByFoodId.keys()]);
+  const newItems: OrderItemJson[] = [];
+  const stockDeltas: { foodId: string; delta: number }[] = [];
+
+  for (const foodId of allFoodIds) {
+    const oldQty = oldQtyByFoodId.get(foodId) ?? 0;
+    const newQty = qtyByFoodId.get(foodId) ?? 0;
+    const delta = newQty - oldQty;
+
+    const food = await c.env.DB.prepare('SELECT id, name, price FROM foods WHERE id = ?')
+      .bind(foodId)
+      .first<FoodRow>();
+    if (!food) return c.json({ message: `Unknown food ${foodId}` }, 400);
+
+    if (delta > 0) {
+      const stock = await c.env.DB.prepare(
+        'SELECT qty FROM food_stock WHERE food_id = ? AND stock_date = ?',
+      )
+        .bind(foodId, today)
+        .first<{ qty: number }>();
+      const available = stock?.qty ?? 0;
+      if (delta > available) {
+        return c.json({ message: `Stok ${food.name} tidak cukup` }, 400);
+      }
+    }
+
+    if (newQty > 0) {
+      newItems.push({ foodId: food.id, name: food.name, price: food.price, qty: newQty });
+    }
+    if (delta !== 0) {
+      stockDeltas.push({ foodId, delta });
+    }
+  }
+
+  const total = newItems.reduce((sum, i) => sum + i.price * i.qty, 0);
+
+  const statements = [
+    c.env.DB.prepare('UPDATE orders SET list_name = ?, total = ? WHERE id = ?').bind(
+      listName,
+      total,
+      id,
+    ),
+    c.env.DB.prepare('DELETE FROM order_items WHERE order_id = ?').bind(id),
+    ...newItems.map((i) =>
+      c.env.DB.prepare(
+        'INSERT INTO order_items (order_id, food_id, name, price, qty) VALUES (?, ?, ?, ?, ?)',
+      ).bind(id, i.foodId, i.name, i.price, i.qty),
+    ),
+    ...stockDeltas.map((d) =>
+      c.env.DB.prepare(
+        'UPDATE food_stock SET qty = qty - ? WHERE food_id = ? AND stock_date = ?',
+      ).bind(d.delta, d.foodId, today),
+    ),
+  ];
+  await c.env.DB.batch(statements);
+
+  const { results } = await c.env.DB.prepare(`${ORDERS_SELECT} WHERE o.id = ?`)
+    .bind(id)
+    .all<OrderRow>();
+  return c.json(rowToOrder(results[0]!));
+});
+
 app.patch('/orders/:id/status', async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json<{ status?: string; paymentMethod?: string | null }>();

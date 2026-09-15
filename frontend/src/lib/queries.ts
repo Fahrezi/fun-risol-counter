@@ -66,6 +66,18 @@ export function useCreateOrderMutation() {
   })
 }
 
+export function useUpdateOrderMutation() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (vars: { id: string; listName?: string; items: { foodId: string; qty: number }[] }) =>
+      api.updateOrder(vars.id, { listName: vars.listName, items: vars.items }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.orders })
+      qc.invalidateQueries({ queryKey: queryKeys.stock })
+    },
+  })
+}
+
 export function useDeleteOrderMutation() {
   const qc = useQueryClient()
   return useMutation({

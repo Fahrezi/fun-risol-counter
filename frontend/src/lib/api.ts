@@ -70,6 +70,8 @@ export const api = {
   getOrders: () => request<Order[]>('/orders'),
   createOrder: (data: { listName: string; items: { foodId: string; qty: number }[] }) =>
     request<Order>('/orders', { method: 'POST', body: JSON.stringify(data) }),
+  updateOrder: (id: string, data: { listName?: string; items: { foodId: string; qty: number }[] }) =>
+    request<Order>(`/orders/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteOrder: (id: string) => request<{ ok: boolean }>(`/orders/${id}`, { method: 'DELETE' }),
   updateOrderStatus: (id: string, data: { status: OrderStatus; paymentMethod?: string | null }) =>
     request<{ id: string; status: OrderStatus; paymentMethod: string | null }>(
