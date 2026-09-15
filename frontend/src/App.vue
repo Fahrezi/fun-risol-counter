@@ -8,6 +8,8 @@ const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
 
+const appVersion = __APP_VERSION__
+
 const logoutConfirmOpen = ref(false)
 const loggingOut = ref(false)
 const menuOpen = ref(false)
@@ -85,6 +87,8 @@ async function confirmLogout() {
     <main>
       <router-view />
     </main>
+
+    <footer class="text-center text-[0.72rem] font-bold text-muted py-4">v{{ appVersion }}</footer>
 
     <div v-if="menuOpen" class="modal-overlay" @click.self="menuOpen = false">
       <div class="modal-box">

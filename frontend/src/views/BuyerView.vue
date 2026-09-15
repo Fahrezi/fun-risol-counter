@@ -7,8 +7,11 @@ import { useOrdersQuery, useStockQuery } from '../lib/queries'
 
 type Range = 'daily' | 'weekly' | 'all'
 
+const appVersion = __APP_VERSION__
+
 const { data: ordersData } = useOrdersQuery()
-const orders = computed(() => (ordersData.value ?? []).filter((o) => o.status === 'pending'))
+const allOrders = computed(() => ordersData.value ?? [])
+const orders = computed(() => allOrders.value.filter((o) => o.status === 'pending'))
 const { data: stockData } = useStockQuery()
 const stock = computed(() => stockData.value ?? [])
 const leaderboardOpen = ref(false)
@@ -122,11 +125,11 @@ const buyerSummaries = computed(() => {
 })
 
 const rangedOrders = computed(() => {
-  if (range.value === 'all') return orders.value
+  if (range.value === 'all') return allOrders.value
   const now = new Date()
   const [from, to] =
     range.value === 'daily' ? [startOfDay(now), endOfDay(now)] : [startOfWeek(now), endOfWeek(now)]
-  return orders.value.filter((o) => {
+  return allOrders.value.filter((o) => {
     const t = new Date(o.createdAt).getTime()
     return t >= from.getTime() && t <= to.getTime()
   })
@@ -137,8 +140,9 @@ const leaderboard = computed(() => {
   for (const o of rangedOrders.value) {
     map.set(o.listName, (map.get(o.listName) ?? 0) + o.total)
   }
+  const pendingNames = new Set(orders.value.map((o) => o.listName))
   return Array.from(map.entries())
-    .map(([name, total]) => ({ name, total }))
+    .map(([name, total]) => ({ name, total, pending: pendingNames.has(name) }))
     .sort((a, b) => b.total - a.total)
 })
 
@@ -187,6 +191,8 @@ function rankClass(idx: number) {
         </div>
       </section>
     </div>
+
+    <footer class="text-center text-[0.72rem] font-bold text-ink/50 py-6">v{{ appVersion }}</footer>
 
     <button
       type="button"
@@ -304,7 +310,13 @@ function rankClass(idx: number) {
               <template v-else>{{ idx + 1 }}</template>
             </span>
             <CustomerAvatar :name="c.name" :size="36" />
-            <span class="font-bold">{{ c.name }}</span>
+            <span class="font-bold flex-1 min-w-0 truncate">{{ c.name }}</span>
+            <span
+              class="shrink-0 text-[0.68rem] uppercase font-black px-2 py-1 border-2 border-ink"
+              :class="c.pending ? 'bg-accent2 text-white' : 'bg-lime text-ink'"
+            >
+              {{ c.pending ? 'Belum Lunas' : 'Lunas' }}
+            </span>
           </li>
         </ul>
       </div>
