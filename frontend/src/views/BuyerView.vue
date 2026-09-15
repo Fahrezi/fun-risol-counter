@@ -8,7 +8,7 @@ import { useOrdersQuery, useStockQuery } from '../lib/queries'
 type Range = 'daily' | 'weekly' | 'all'
 
 const { data: ordersData } = useOrdersQuery()
-const orders = computed(() => ordersData.value ?? [])
+const orders = computed(() => (ordersData.value ?? []).filter((o) => o.status === 'pending'))
 const { data: stockData } = useStockQuery()
 const stock = computed(() => stockData.value ?? [])
 const leaderboardOpen = ref(false)
