@@ -157,7 +157,17 @@ function rankClass(idx: number) {
   <div
     class="min-h-svh bg-cream pt-4 px-3.5 pb-22.5 sm:pt-5 sm:px-5 sm:pb-25"
   >
-    <header class="max-w-180 mx-auto mb-5 flex items-center gap-4">
+    <header class="max-w-180 mx-auto mb-5 flex flex-col gap-2.5">
+      <div class="flex items-center gap-3">
+        <span
+          class="shine-sweep relative flex items-center justify-center w-11.5 h-11.5 bg-accent border-[3px] border-ink shadow-[4px_4px_0_#000] font-black text-[0.95rem] text-ink shrink-0"
+        >
+          DL
+        </span>
+        <span class="text-[1.3rem] sm:text-[1.8rem] font-black uppercase tracking-[0.02em] text-shine-gold">
+          Dagangan Luthfi
+        </span>
+      </div>
       <h1 class="text-[1.3rem] font-black uppercase m-0">Tanggungan Akhirat</h1>
     </header>
 
