@@ -146,20 +146,5 @@ select.select-arrow {
 }
 
 .text-shine-gold {
-  background: linear-gradient(90deg, #8a6100 0%, #ffd700 25%, #fff6c9 50%, #ffd700 75%, #8a6100 100%);
-  background-size: 250% auto;
-  background-clip: text;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: #ffd700;
-  animation: text-shine 3.5s linear infinite;
-}
-
-@keyframes text-shine {
-  0% {
-    background-position: 200% center;
-  }
-  100% {
-    background-position: -200% center;
-  }
+  color: #b8860b;
 }
