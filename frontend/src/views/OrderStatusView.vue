@@ -18,6 +18,18 @@ const orders = computed(() => ordersData.value ?? [])
 const drafts = ref<Record<string, string>>({})
 const errorMsg = ref<Record<string, string>>({})
 
+const bulkCustomer = ref('')
+const bulkPaymentMethod = ref('')
+const bulkError = ref('')
+const bulkLoading = ref(false)
+
+const exportCopied = ref(false)
+
+const customerNames = computed(() => {
+  const set = new Set(orders.value.map((o) => o.listName))
+  return Array.from(set).sort((a, b) => a.localeCompare(b))
+})
+
 const currency = new Intl.NumberFormat('id-ID', {
   style: 'currency',
   currency: 'IDR',
@@ -70,14 +82,123 @@ async function markSettled(o: Order) {
   await updateStatus.mutateAsync({ id: o.id, status: 'settled', paymentMethod })
 }
 
+function toShortAmount(total: number) {
+  const val = total / 1000
+  return `${Number.isInteger(val) ? val : val.toFixed(1)}k`
+}
+
+function pad2(n: number) {
+  return String(n).padStart(2, '0')
+}
+
+function formatShortDate(d: Date) {
+  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}`
+}
+
+function currentWeekMonFriRange() {
+  const now = new Date()
+  const day = now.getDay()
+  const mondayOffset = day === 0 ? -6 : 1 - day
+  const monday = new Date(now)
+  monday.setDate(now.getDate() + mondayOffset)
+  const friday = new Date(monday)
+  friday.setDate(monday.getDate() + 4)
+  return `${formatShortDate(monday)} - ${formatShortDate(friday)}`
+}
+
+function buildPendingExportText() {
+  const pendingOrders = orders.value.filter((o) => o.status === 'pending')
+  const byCustomer = new Map<string, number>()
+  for (const o of pendingOrders) {
+    byCustomer.set(o.listName, (byCustomer.get(o.listName) ?? 0) + o.total)
+  }
+  const lines = [`Risol Piscok`, '', currentWeekMonFriRange(), '']
+  for (const [name, total] of byCustomer) {
+    lines.push(`${name} ${toShortAmount(total)}`)
+  }
+  lines.push('', window.location.origin)
+  return lines.join('\n')
+}
+
+async function exportPending() {
+  const text = buildPendingExportText()
+  await navigator.clipboard.writeText(text)
+  exportCopied.value = true
+  setTimeout(() => {
+    exportCopied.value = false
+  }, 1500)
+}
+
 async function markPending(o: Order) {
   await updateStatus.mutateAsync({ id: o.id, status: 'pending' })
+}
+
+async function markAllSettledForCustomer() {
+  if (!bulkCustomer.value) {
+    bulkError.value = 'Pilih pelanggan dulu.'
+    return
+  }
+  if (!bulkPaymentMethod.value) {
+    bulkError.value = 'Pilih metode bayar dulu.'
+    return
+  }
+  bulkError.value = ''
+  bulkLoading.value = true
+  try {
+    const pendingOrders = orders.value.filter(
+      (o) => o.listName === bulkCustomer.value && o.status === 'pending',
+    )
+    for (const o of pendingOrders) {
+      await updateStatus.mutateAsync({
+        id: o.id,
+        status: 'settled',
+        paymentMethod: bulkPaymentMethod.value,
+      })
+    }
+  } finally {
+    bulkLoading.value = false
+  }
 }
 </script>
 
 <template>
   <section class="panel">
     <h2 class="panel-title">Status Pesanan</h2>
+
+    <button
+      v-if="orders.some((o) => o.status === 'pending')"
+      type="button"
+      class="mb-5.5 bg-white border-2 border-ink px-3 py-1.5 text-ink font-extrabold text-[0.78rem] uppercase cursor-pointer"
+      @click="exportPending"
+    >
+      {{ exportCopied ? 'Tersalin!' : 'Export Pending ke Clipboard' }}
+    </button>
+
+    <div v-if="orders.length" class="bg-white border-[3px] border-ink shadow-[4px_4px_0_#000] p-3.5 mb-5.5">
+      <strong class="block mb-2.5 uppercase text-[0.85rem]">Tandai Lunas Semua Pesanan Pelanggan</strong>
+      <div class="flex gap-2 items-start flex-wrap">
+        <select v-model="bulkCustomer" class="input-base select-arrow flex-1 min-w-30">
+          <option value="" disabled selected>Pilih pelanggan</option>
+          <option v-for="name in customerNames" :key="name" :value="name">{{ name }}</option>
+        </select>
+        <select v-model="bulkPaymentMethod" class="input-base select-arrow flex-1 min-w-30">
+          <option value="" disabled selected>Bayar pake apa?</option>
+          <option v-for="opt in PAYMENT_OPTIONS" :key="opt.value" :value="opt.value">
+            {{ opt.label }}
+          </option>
+        </select>
+        <button
+          type="button"
+          class="shrink-0 bg-lime border-2 border-ink px-3 py-2 text-ink font-extrabold text-[0.78rem] uppercase cursor-pointer disabled:opacity-50"
+          :disabled="bulkLoading"
+          @click="markAllSettledForCustomer"
+        >
+          {{ bulkLoading ? 'Memproses...' : 'Tandai Semua Lunas' }}
+        </button>
+      </div>
+      <p v-if="bulkError" class="error-text mt-2 mb-0">{{ bulkError }}</p>
+    </div>
+
     <p v-if="!orders.length" class="empty-text">Belum ada pesanan.</p>
     <div v-for="group in groups" :key="group.label" class="mb-5.5 last:mb-0">
       <h3
