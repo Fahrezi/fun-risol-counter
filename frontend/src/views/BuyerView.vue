@@ -16,8 +16,17 @@ const { data: stockData } = useStockQuery()
 const stock = computed(() => stockData.value ?? [])
 const leaderboardOpen = ref(false)
 const stockOpen = ref(false)
+const qrOpen = ref(false)
+const qrImageSrc = '/images/qr-payment.jpeg'
 const historyCustomer = ref<string | null>(null)
 const range = ref<Range>('all')
+
+function downloadQr() {
+  const a = document.createElement('a')
+  a.href = qrImageSrc
+  a.download = 'qr-payment.jpeg'
+  a.click()
+}
 
 const currency = new Intl.NumberFormat('id-ID', {
   style: 'currency',
@@ -233,6 +242,46 @@ function rankClass(idx: number) {
         <path d="M12 12v8" stroke="#0a0a0a" stroke-width="2" />
       </svg>
     </button>
+
+    <button
+      type="button"
+      class="fixed right-5 bottom-39 w-14.5 h-14.5 bg-white border-[3px] border-ink shadow-[4px_4px_0_#000] flex items-center justify-center cursor-pointer z-40 active:translate-x-1 active:translate-y-1 active:shadow-none"
+      aria-label="QR Code"
+      @click="qrOpen = true"
+    >
+      <svg viewBox="0 0 24 24" width="26" height="26">
+        <rect x="3" y="3" width="7" height="7" fill="none" stroke="#0a0a0a" stroke-width="2" />
+        <rect x="14" y="3" width="7" height="7" fill="none" stroke="#0a0a0a" stroke-width="2" />
+        <rect x="3" y="14" width="7" height="7" fill="none" stroke="#0a0a0a" stroke-width="2" />
+        <rect x="5" y="5" width="3" height="3" fill="#0a0a0a" />
+        <rect x="16" y="5" width="3" height="3" fill="#0a0a0a" />
+        <rect x="5" y="16" width="3" height="3" fill="#0a0a0a" />
+        <rect x="14" y="14" width="3" height="3" fill="#0a0a0a" />
+        <rect x="18" y="14" width="3" height="3" fill="#0a0a0a" />
+        <rect x="14" y="18" width="3" height="3" fill="#0a0a0a" />
+        <rect x="18" y="18" width="3" height="3" fill="#0a0a0a" />
+      </svg>
+    </button>
+
+    <div v-if="qrOpen" class="modal-overlay" @click.self="qrOpen = false">
+      <div class="modal-box">
+        <div class="modal-head">
+          <h3>QR Code</h3>
+          <button type="button" class="modal-close" @click="qrOpen = false">X</button>
+        </div>
+
+        <div class="flex flex-col items-center gap-4">
+          <img :src="qrImageSrc" alt="QR Code" class="w-full max-w-70 border-2 border-ink" />
+          <button
+            type="button"
+            class="w-full bg-lime border-2 border-ink px-3 py-2 text-ink font-extrabold text-[0.85rem] uppercase cursor-pointer"
+            @click="downloadQr"
+          >
+            Download
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div v-if="stockOpen" class="modal-overlay" @click.self="stockOpen = false">
       <div class="modal-box">
