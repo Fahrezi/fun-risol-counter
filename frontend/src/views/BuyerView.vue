@@ -214,6 +214,22 @@ function rankClass(idx: number) {
             <h3 class="m-0 text-[1.05rem] font-extrabold">{{ b.name }}</h3>
             <p class="mt-0.5 mb-0 font-black text-accent2">{{ currency.format(b.total) }}</p>
           </div>
+          <button type="button" class="icon-btn" aria-label="Bayar Dengan Gopay" @click="openGopay">
+            <svg viewBox="0 0 24 24" width="18" height="18">
+              <rect
+                x="2"
+                y="6"
+                width="20"
+                height="12"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+              <circle cx="12" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="2" />
+              <path d="M6 9v6M18 9v6" stroke="currentColor" stroke-width="2" />
+            </svg>
+          </button>
           <button
             type="button"
             class="icon-btn"
