@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import type { Order } from '../lib/api'
 import CustomerAvatar from '../components/CustomerAvatar.vue'
 import FoodIcon from '../components/FoodIcon.vue'
+import { isLoggedIn } from '../lib/auth'
 import { useOrdersQuery, useStockQuery } from '../lib/queries'
 
 type Range = 'daily' | 'weekly' | 'all'
@@ -14,12 +16,35 @@ const allOrders = computed(() => ordersData.value ?? [])
 const orders = computed(() => allOrders.value.filter((o) => o.status === 'pending'))
 const { data: stockData } = useStockQuery()
 const stock = computed(() => stockData.value ?? [])
+const menuOpen = ref(false)
 const leaderboardOpen = ref(false)
 const stockOpen = ref(false)
 const qrOpen = ref(false)
+const ownerLoggedIn = ref(false)
+const router = useRouter()
+
+onMounted(async () => {
+  ownerLoggedIn.value = await isLoggedIn()
+})
+
+function openFromMenu(target: 'leaderboard' | 'stock' | 'qr') {
+  menuOpen.value = false
+  if (target === 'leaderboard') leaderboardOpen.value = true
+  if (target === 'stock') stockOpen.value = true
+  if (target === 'qr') qrOpen.value = true
+}
+
+function goToDashboard() {
+  menuOpen.value = false
+  router.push('/owner/dashboard')
+}
 const qrImageSrc = '/images/qr-payment.jpeg'
 const historyCustomer = ref<string | null>(null)
 const range = ref<Range>('all')
+
+function openGopay() {
+  window.location.href = 'gopay://'
+}
 
 function downloadQr() {
   const a = document.createElement('a')
@@ -214,54 +239,92 @@ function rankClass(idx: number) {
 
     <button
       type="button"
-      class="fixed right-5 bottom-5 w-14.5 h-14.5 bg-accent border-[3px] border-ink shadow-[4px_4px_0_#000] flex items-center justify-center cursor-pointer z-40 active:translate-x-1 active:translate-y-1 active:shadow-none"
-      aria-label="Orang Baik"
-      @click="leaderboardOpen = true"
+      class="fixed left-3.5 right-3.5 bottom-5 sm:left-5 sm:right-5 h-14.5 bg-accent border-[3px] border-ink shadow-[4px_4px_0_#000] flex items-center justify-center gap-2 cursor-pointer z-40 font-black uppercase text-[0.9rem] text-ink active:translate-x-1 active:translate-y-1 active:shadow-none"
+      aria-label="Menu"
+      @click="menuOpen = true"
     >
-      <svg viewBox="0 0 24 24" width="26" height="26">
-        <rect x="3" y="13" width="4" height="8" fill="#0a0a0a" />
-        <rect x="10" y="8" width="4" height="13" fill="#0a0a0a" />
-        <rect x="17" y="3" width="4" height="18" fill="#0a0a0a" />
+      <svg viewBox="0 0 24 24" width="22" height="22">
+        <rect x="3" y="5" width="18" height="3" fill="#0a0a0a" />
+        <rect x="3" y="11" width="18" height="3" fill="#0a0a0a" />
+        <rect x="3" y="17" width="18" height="3" fill="#0a0a0a" />
       </svg>
+      Menu
     </button>
 
-    <button
-      type="button"
-      class="fixed right-5 bottom-22 w-14.5 h-14.5 bg-lime border-[3px] border-ink shadow-[4px_4px_0_#000] flex items-center justify-center cursor-pointer z-40 active:translate-x-1 active:translate-y-1 active:shadow-none"
-      aria-label="Sisa Stok"
-      @click="stockOpen = true"
-    >
-      <svg viewBox="0 0 24 24" width="26" height="26">
-        <path
-          d="M4 8l8-4 8 4-8 4-8-4zm0 0v8l8 4 8-4V8"
-          fill="none"
-          stroke="#0a0a0a"
-          stroke-width="2"
-          stroke-linejoin="round"
-        />
-        <path d="M12 12v8" stroke="#0a0a0a" stroke-width="2" />
-      </svg>
-    </button>
+    <div v-if="menuOpen" class="modal-overlay" @click.self="menuOpen = false">
+      <div class="modal-box">
+        <div class="modal-head">
+          <h3>Menu</h3>
+          <button type="button" class="modal-close" @click="menuOpen = false">X</button>
+        </div>
 
-    <button
-      type="button"
-      class="fixed right-5 bottom-39 w-14.5 h-14.5 bg-white border-[3px] border-ink shadow-[4px_4px_0_#000] flex items-center justify-center cursor-pointer z-40 active:translate-x-1 active:translate-y-1 active:shadow-none"
-      aria-label="QR Code"
-      @click="qrOpen = true"
-    >
-      <svg viewBox="0 0 24 24" width="26" height="26">
-        <rect x="3" y="3" width="7" height="7" fill="none" stroke="#0a0a0a" stroke-width="2" />
-        <rect x="14" y="3" width="7" height="7" fill="none" stroke="#0a0a0a" stroke-width="2" />
-        <rect x="3" y="14" width="7" height="7" fill="none" stroke="#0a0a0a" stroke-width="2" />
-        <rect x="5" y="5" width="3" height="3" fill="#0a0a0a" />
-        <rect x="16" y="5" width="3" height="3" fill="#0a0a0a" />
-        <rect x="5" y="16" width="3" height="3" fill="#0a0a0a" />
-        <rect x="14" y="14" width="3" height="3" fill="#0a0a0a" />
-        <rect x="18" y="14" width="3" height="3" fill="#0a0a0a" />
-        <rect x="14" y="18" width="3" height="3" fill="#0a0a0a" />
-        <rect x="18" y="18" width="3" height="3" fill="#0a0a0a" />
-      </svg>
-    </button>
+        <div class="flex flex-col gap-2.5">
+          <button
+            type="button"
+            class="flex items-center gap-3 bg-accent border-2 border-ink px-3 py-2.5 text-ink font-extrabold cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
+            @click="openFromMenu('leaderboard')"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22">
+              <rect x="3" y="13" width="4" height="8" fill="#0a0a0a" />
+              <rect x="10" y="8" width="4" height="13" fill="#0a0a0a" />
+              <rect x="17" y="3" width="4" height="18" fill="#0a0a0a" />
+            </svg>
+            Orang Baik
+          </button>
+
+          <button
+            type="button"
+            class="flex items-center gap-3 bg-lime border-2 border-ink px-3 py-2.5 text-ink font-extrabold cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
+            @click="openFromMenu('stock')"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22">
+              <path
+                d="M4 8l8-4 8 4-8 4-8-4zm0 0v8l8 4 8-4V8"
+                fill="none"
+                stroke="#0a0a0a"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+              <path d="M12 12v8" stroke="#0a0a0a" stroke-width="2" />
+            </svg>
+            Sisa Stok
+          </button>
+
+          <button
+            type="button"
+            class="flex items-center gap-3 bg-white border-2 border-ink px-3 py-2.5 text-ink font-extrabold cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
+            @click="openFromMenu('qr')"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22">
+              <rect x="3" y="3" width="7" height="7" fill="none" stroke="#0a0a0a" stroke-width="2" />
+              <rect x="14" y="3" width="7" height="7" fill="none" stroke="#0a0a0a" stroke-width="2" />
+              <rect x="3" y="14" width="7" height="7" fill="none" stroke="#0a0a0a" stroke-width="2" />
+              <rect x="5" y="5" width="3" height="3" fill="#0a0a0a" />
+              <rect x="16" y="5" width="3" height="3" fill="#0a0a0a" />
+              <rect x="5" y="16" width="3" height="3" fill="#0a0a0a" />
+              <rect x="14" y="14" width="3" height="3" fill="#0a0a0a" />
+              <rect x="18" y="14" width="3" height="3" fill="#0a0a0a" />
+              <rect x="14" y="18" width="3" height="3" fill="#0a0a0a" />
+              <rect x="18" y="18" width="3" height="3" fill="#0a0a0a" />
+            </svg>
+            QR Code
+          </button>
+
+          <button
+            v-if="ownerLoggedIn"
+            type="button"
+            class="flex items-center gap-3 bg-ink border-2 border-ink px-3 py-2.5 text-white font-extrabold cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
+            @click="goToDashboard"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22">
+              <rect x="3" y="12" width="7" height="9" fill="none" stroke="#ffffff" stroke-width="2" />
+              <rect x="14" y="3" width="7" height="18" fill="none" stroke="#ffffff" stroke-width="2" />
+            </svg>
+            Dashboard
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div v-if="qrOpen" class="modal-overlay" @click.self="qrOpen = false">
       <div class="modal-box">
@@ -400,6 +463,15 @@ function rankClass(idx: number) {
             </li>
           </ul>
         </div>
+
+        <button
+          v-if="customerHistoryGroups.length"
+          type="button"
+          class="w-full mt-4 bg-lime border-2 border-ink px-3 py-2 text-ink font-extrabold text-[0.85rem] uppercase cursor-pointer"
+          @click="openGopay"
+        >
+          Bayar Dengan Gopay
+        </button>
       </div>
     </div>
   </div>

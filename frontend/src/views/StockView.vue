@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { FoodStock } from '../lib/api'
+import type { FoodStock, StockHistoryEntry } from '../lib/api'
 import FoodIcon from '../components/FoodIcon.vue'
 import { useSetStockMutation, useStockHistoryQuery, useStockQuery } from '../lib/queries'
 
@@ -35,6 +35,16 @@ function formatDateLabel(dateStr: string) {
   })
 }
 
+function formatFullDateLabel(dateStr: string) {
+  if (!dateStr) return ''
+  return new Date(dateStr).toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+}
+
 async function saveStock(f: FoodStock) {
   errorMsg.value = ''
   const qty = drafts.value[f.id] ?? 0
@@ -53,9 +63,17 @@ async function saveStock(f: FoodStock) {
   }
 }
 
-function toggleHistory() {
-  showHistory.value = !showHistory.value
-}
+const historyGroups = computed(() => {
+  const map = new Map<string, StockHistoryEntry[]>()
+  for (const h of history.value) {
+    if (!map.has(h.stockDate)) map.set(h.stockDate, [])
+    map.get(h.stockDate)!.push(h)
+  }
+  return Array.from(map, ([date, entries]) => ({
+    label: formatFullDateLabel(date),
+    entries,
+  }))
+})
 </script>
 
 <template>
@@ -102,24 +120,37 @@ function toggleHistory() {
     <button
       type="button"
       class="mt-6 bg-white border-[3px] border-ink px-3 py-2 text-ink font-extrabold text-[0.78rem] uppercase cursor-pointer"
-      @click="toggleHistory"
+      @click="showHistory = true"
     >
-      {{ showHistory ? 'Sembunyikan Riwayat Stok' : 'Lihat Riwayat Stok' }}
+      Lihat Riwayat Stok
     </button>
-
-    <div v-if="showHistory" class="mt-4">
-      <p v-if="!history.length" class="empty-text">Belum ada riwayat stok.</p>
-      <ul class="flex flex-col gap-2 list-none p-0 m-0">
-        <li
-          v-for="h in history"
-          :key="h.id"
-          class="flex justify-between items-center bg-white border-2 border-ink px-2.5 py-2 text-[0.85rem] font-semibold text-ink"
-        >
-          <span>{{ h.foodName }}</span>
-          <span class="text-muted">{{ formatDateLabel(h.stockDate) }}</span>
-          <span class="font-extrabold">Sisa {{ h.qty }}</span>
-        </li>
-      </ul>
-    </div>
   </section>
+
+  <div v-if="showHistory" class="modal-overlay" @click.self="showHistory = false">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>Riwayat Stok</h3>
+        <button type="button" class="modal-close" @click="showHistory = false">X</button>
+      </div>
+
+      <p v-if="!history.length" class="empty-text">Belum ada riwayat stok.</p>
+      <div v-for="group in historyGroups" :key="group.label" class="mb-5 last:mb-0">
+        <h3
+          class="inline-block mb-2.5 bg-lime border-[2.5px] border-ink px-2.5 py-1 text-[0.85rem] font-black uppercase text-ink"
+        >
+          {{ group.label }}
+        </h3>
+        <ul class="flex flex-col gap-2 list-none p-0 m-0">
+          <li
+            v-for="h in group.entries"
+            :key="h.id"
+            class="flex justify-between items-center gap-2 bg-white border-2 border-ink px-2.5 py-2 text-[0.85rem] font-semibold text-ink"
+          >
+            <span class="min-w-0 truncate">{{ h.foodName }}</span>
+            <span class="font-extrabold shrink-0">Sisa {{ h.qty }}</span>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </div>
 </template>
