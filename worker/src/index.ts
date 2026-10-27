@@ -190,6 +190,7 @@ app.get('/customers', async (c) => {
   const { results } = await c.env.DB.prepare(
     'SELECT id, name FROM customers ORDER BY rowid ASC',
   ).all<CustomerRow>();
+  c.header('Cache-Control', 'private, max-age=300');
   return c.json(results);
 });
 
@@ -217,6 +218,7 @@ app.get('/foods', async (c) => {
   const { results } = await c.env.DB.prepare(
     'SELECT id, name, price, icon FROM foods ORDER BY rowid ASC',
   ).all<FoodRow>();
+  c.header('Cache-Control', 'private, max-age=300');
   return c.json(results);
 });
 

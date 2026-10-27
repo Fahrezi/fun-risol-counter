@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
-import { isLoggedIn } from '../lib/auth'
+import { isLoggedIn, resetAuthCache } from '../lib/auth'
 
 const secret = ref('')
 const errorMsg = ref('')
@@ -23,6 +23,7 @@ async function submit() {
   try {
     const res = await api.verifySecret(secret.value)
     if (res.ok) {
+      resetAuthCache()
       router.push('/owner')
     } else if (res.lockedUntil) {
       const until = new Date(res.lockedUntil).toLocaleTimeString('id-ID', {

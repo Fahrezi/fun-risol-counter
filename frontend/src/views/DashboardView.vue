@@ -1,17 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useQueryClient } from '@tanstack/vue-query'
 import { type Food } from '../lib/api'
 import FoodIcon from '../components/FoodIcon.vue'
-import {
-  queryKeys,
-  useCreateFoodMutation,
-  useDeleteFoodMutation,
-  useFoodsQuery,
-  useUpdateFoodMutation,
-} from '../lib/queries'
-
-const queryClient = useQueryClient()
+import { useCreateFoodMutation, useDeleteFoodMutation, useFoodsQuery, useUpdateFoodMutation } from '../lib/queries'
 
 const ICON_OPTIONS = [
   { value: 'risol-mayo', label: 'Risol Mayo' },
@@ -69,7 +60,6 @@ async function submitEdit() {
       },
     })
     editing.value = null
-    await queryClient.invalidateQueries({ queryKey: queryKeys.foods })
   } catch (e) {
     editError.value = e instanceof Error ? e.message : 'Gagal menyimpan.'
   }
@@ -85,9 +75,8 @@ function cancelDelete() {
 
 async function removeFood() {
   if (!deleteTarget.value) return
-  await deleteFood.mutateAsync(deleteTarget.value.id)
+  await deleteFood.mutateAsync({ id: deleteTarget.value.id })
   deleteTarget.value = null
-  await queryClient.invalidateQueries({ queryKey: queryKeys.foods })
 }
 
 async function addFood() {
@@ -98,7 +87,6 @@ async function addFood() {
   }
   await createFood.mutateAsync({ ...newFood.value })
   newFood.value = { name: '', price: 0, icon: 'generic' }
-  await queryClient.invalidateQueries({ queryKey: queryKeys.foods })
 }
 </script>
 

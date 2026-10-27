@@ -1,6 +1,95 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { MaybeRefOrGetter } from 'vue'
-import { api, type Food, type OrderStatus } from './api'
+import { api, type Customer, type Food, type FoodStock, type Order, type OrderStatus } from './api'
+
+export interface OutboxOp {
+  id: string
+  path: string
+  method: string
+  body?: string
+  queuedAt: number
+}
+
+const KEY = 'mmdg_outbox'
+
+function readAll(): OutboxOp[] {
+  try {
+    const raw = localStorage.getItem(KEY)
+    return raw ? (JSON.parse(raw) as OutboxOp[]) : []
+  } catch {
+    return []
+  }
+}
+
+function writeAll(ops: OutboxOp[]) {
+  localStorage.setItem(KEY, JSON.stringify(ops))
+  notify()
+}
+
+type Listener = () => void
+const listeners = new Set<Listener>()
+
+function notify() {
+  for (const l of listeners) l()
+}
+
+export function subscribeOutbox(l: Listener): () => void {
+  listeners.add(l)
+  return () => listeners.delete(l)
+}
+
+export function outboxCount(): number {
+  return readAll().length
+}
+
+export function enqueueOutboxOp(op: Omit<OutboxOp, 'id' | 'queuedAt'>) {
+  const ops = readAll()
+  ops.push({ ...op, id: crypto.randomUUID(), queuedAt: Date.now() })
+  writeAll(ops)
+}
+
+let flushing = false
+
+export async function flushOutbox(): Promise<number> {
+  if (flushing) return 0
+  flushing = true
+  try {
+    let flushed = 0
+    // Replay sequentially; order matters (create before update).
+    while (true) {
+      const ops = readAll()
+      if (ops.length === 0) break
+      const op = ops[0]!
+      try {
+        const res = await fetch(`${import.meta.env.VITE_API_BASE ?? '/api'}${op.path}`, {
+          method: op.method,
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: op.body,
+          cache: 'reload',
+        })
+        if (!res.ok && res.status >= 500) throw new Error(`HTTP ${res.status}`)
+        // 4xx: permanent failure, drop op so queue does not clog.
+        writeAll(readAll().slice(1))
+        flushed++
+      } catch {
+        break // network/server error: keep op, retry later
+      }
+    }
+    return flushed
+  } finally {
+    flushing = false
+  }
+}
+
+export function startOutbox() {
+  void flushOutbox()
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') void flushOutbox()
+  })
+  window.addEventListener('online', () => void flushOutbox())
+}
+
 
 export const queryKeys = {
   foods: ['foods'] as const,
@@ -11,7 +100,7 @@ export const queryKeys = {
 }
 
 export function useFoodsQuery() {
-  return useQuery({ queryKey: queryKeys.foods, queryFn: api.getFoods })
+  return useQuery({ queryKey: queryKeys.foods, queryFn: () => api.getFoods() })
 }
 
 export function useOrdersQuery() {
@@ -19,7 +108,7 @@ export function useOrdersQuery() {
 }
 
 export function useCustomersQuery() {
-  return useQuery({ queryKey: queryKeys.customers, queryFn: api.getCustomers })
+  return useQuery({ queryKey: queryKeys.customers, queryFn: () => api.getCustomers() })
 }
 
 export function useStockQuery() {
@@ -33,25 +122,60 @@ export function useStockHistoryQuery(enabled: MaybeRefOrGetter<boolean>) {
 export function useCreateFoodMutation() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: api.createFood,
-    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.foods }),
+    mutationFn: (vars: { name: string; price: number; icon?: string }) => {
+      // Optimistic: queue op, update cache, no direct API call.
+      enqueueOutboxOp({
+        path: '/foods',
+        method: 'POST',
+        body: JSON.stringify({ name: vars.name, price: vars.price, icon: vars.icon }),
+      })
+      const id = crypto.randomUUID()
+      const food: Food = { id, name: vars.name, price: vars.price, icon: vars.icon ?? 'generic' }
+      return Promise.resolve(food)
+    },
+    onSuccess: (food) => {
+      const foods = qc.getQueryData<Food[]>(queryKeys.foods)
+      if (foods) qc.setQueryData(queryKeys.foods, [...foods, food])
+    },
   })
 }
 
 export function useUpdateFoodMutation() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (vars: { id: string; data: Partial<Pick<Food, 'name' | 'price' | 'icon'>> }) =>
-      api.updateFood(vars.id, vars.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.foods }),
+    mutationFn: (vars: { id: string; data: Partial<Pick<Food, 'name' | 'price' | 'icon'>> }) => {
+      enqueueOutboxOp({
+        path: `/foods/${vars.id}`,
+        method: 'PATCH',
+        body: JSON.stringify(vars.data),
+      })
+      return Promise.resolve(true)
+    },
+    onSuccess: (_r, vars) => {
+      const foods = qc.getQueryData<Food[]>(queryKeys.foods)
+      if (foods) {
+        qc.setQueryData(
+          queryKeys.foods,
+          foods.map((f) => (f.id === vars.id ? { ...f, ...vars.data } : f)),
+        )
+      }
+    },
   })
 }
 
 export function useDeleteFoodMutation() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: api.deleteFood,
-    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.foods }),
+    mutationFn: (vars: { id: string }) => {
+      enqueueOutboxOp({ path: `/foods/${vars.id}`, method: 'DELETE' })
+      return Promise.resolve(true)
+    },
+    onSuccess: (_r, vars) => {
+      const foods = qc.getQueryData<Food[]>(queryKeys.foods)
+      if (foods) {
+        qc.setQueryData(queryKeys.foods, foods.filter((f) => f.id !== vars.id))
+      }
+    },
   })
 }
 
@@ -94,15 +218,38 @@ export function useUpdateOrderStatusMutation() {
   return useMutation({
     mutationFn: (vars: { id: string; status: OrderStatus; paymentMethod?: string | null }) =>
       api.updateOrderStatus(vars.id, { status: vars.status, paymentMethod: vars.paymentMethod }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.orders }),
+    onSuccess: (res) => {
+      const orders = qc.getQueryData<Order[]>(queryKeys.orders)
+      if (orders) {
+        qc.setQueryData(
+          queryKeys.orders,
+          orders.map((o) =>
+            o.id === res.id ? { ...o, status: res.status, paymentMethod: res.paymentMethod } : o,
+          ),
+        )
+      }
+    },
   })
 }
 
 export function useCreateCustomerMutation() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: api.createCustomer,
-    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.customers }),
+    mutationFn: (vars: { name: string }) => {
+      enqueueOutboxOp({
+        path: '/customers',
+        method: 'POST',
+        body: JSON.stringify({ name: vars.name }),
+      })
+      const id = crypto.randomUUID()
+      return Promise.resolve<Customer>({ id, name: vars.name } as Customer)
+    },
+    onSuccess: (customer) => {
+      const customers = qc.getQueryData<Customer[]>(queryKeys.customers)
+      if (customers) {
+        qc.setQueryData(queryKeys.customers, [...customers, customer])
+      }
+    },
   })
 }
 
@@ -110,9 +257,14 @@ export function useSetStockMutation() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (vars: { foodId: string; qty: number }) => api.setStock(vars.foodId, vars.qty),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.stock })
-      qc.invalidateQueries({ queryKey: queryKeys.stockHistory })
+    onSuccess: (res) => {
+      const stock = qc.getQueryData<FoodStock[]>(queryKeys.stock)
+      if (stock) {
+        qc.setQueryData(
+          queryKeys.stock,
+          stock.map((s) => (s.id === res.foodId ? { ...s, qty: res.qty } : s)),
+        )
+      }
     },
   })
 }

@@ -60,7 +60,8 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getFoods: () => request<Food[]>('/foods'),
+  getFoods: (opts?: { bypassHttpCache?: boolean }) =>
+    request<Food[]>('/foods', { cache: opts?.bypassHttpCache ? 'reload' : undefined }),
   createFood: (data: { name: string; price: number; icon?: string }) =>
     request<Food>('/foods', { method: 'POST', body: JSON.stringify(data) }),
   updateFood: (id: string, data: Partial<Pick<Food, 'name' | 'price' | 'icon'>>) =>
@@ -79,7 +80,10 @@ export const api = {
       { method: 'PATCH', body: JSON.stringify(data) },
     ),
 
-  getCustomers: () => request<Customer[]>('/customers'),
+  getCustomers: (opts?: { bypassHttpCache?: boolean }) =>
+    request<Customer[]>('/customers', {
+      cache: opts?.bypassHttpCache ? 'reload' : undefined,
+    }),
   createCustomer: (data: { name: string }) =>
     request<Customer>('/customers', { method: 'POST', body: JSON.stringify(data) }),
 

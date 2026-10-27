@@ -1,14 +1,31 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import { api } from './lib/api'
+import { resetAuthCache } from './lib/auth'
+import { flushOutbox, outboxCount, subscribeOutbox } from './lib/queries'
 
 const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
 
 const appVersion = __APP_VERSION__
+
+const pendingOps = ref(outboxCount())
+onScopeDispose(
+  subscribeOutbox(() => {
+    pendingOps.value = outboxCount()
+  }),
+)
+
+const isOffline = ref(!navigator.onLine)
+window.addEventListener('offline', () => (isOffline.value = true))
+window.addEventListener('online', () => (isOffline.value = false))
+
+function retrySync() {
+  void flushOutbox()
+}
 
 const logoutConfirmOpen = ref(false)
 const loggingOut = ref(false)
@@ -31,10 +48,14 @@ function cancelLogout() {
 }
 
 async function confirmLogout() {
+  // Guard: warn if unsent changes remain — clearing the query cache here
+  // would drop optimistic edits still sitting in the outbox.
+  if (pendingOps.value > 0) return
   loggingOut.value = true
   try {
     await api.logout()
   } finally {
+    resetAuthCache()
     queryClient.clear()
     loggingOut.value = false
     logoutConfirmOpen.value = false
@@ -83,7 +104,24 @@ async function confirmLogout() {
         </svg>
         Menu
       </button>
+      <button
+        v-if="pendingOps > 0"
+        type="button"
+        class="shrink-0 bg-amber border-[2.5px] border-ink px-3 py-1.5 text-ink font-extrabold text-[0.72rem] sm:text-[0.78rem] uppercase cursor-pointer shadow-[3px_3px_0_#000] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none"
+        @click="retrySync"
+      >
+        {{ pendingOps }} Belum Terkirim
+      </button>
     </header>
+
+    <div
+      v-if="isOffline"
+      class="mb-4 border-[3px] border-ink bg-white px-3.5 py-2.5 font-extrabold text-[0.8rem] text-ink shadow-[4px_4px_0_#000]"
+      role="status"
+    >
+      Mode offline — perubahan menu/pelanggan disimpan di perangkat ini dan terkirim otomatis saat koneksi kembali.
+      <span v-if="pendingOps > 0"> ({{ pendingOps }} perubahan menunggu)</span>
+    </div>
     <main>
       <router-view />
     </main>
@@ -117,7 +155,11 @@ async function confirmLogout() {
           <h3>Keluar</h3>
           <button type="button" class="modal-close" @click="cancelLogout">X</button>
         </div>
-        <p class="mb-4 text-[0.95rem] font-semibold text-ink">Yakin mau keluar?</p>
+        <p v-if="pendingOps > 0" class="mb-4 text-[0.95rem] font-semibold text-ink">
+          Ada {{ pendingOps }} perubahan belum terkirim. Tunggu sampai terkirim (badge di atas)
+          sebelum keluar.
+        </p>
+        <p v-else class="mb-4 text-[0.95rem] font-semibold text-ink">Yakin mau keluar?</p>
         <div class="modal-actions">
           <button type="button" class="btn-cancel" :disabled="loggingOut" @click="cancelLogout">
             Batal
@@ -125,7 +167,7 @@ async function confirmLogout() {
           <button
             type="button"
             class="btn-primary btn-danger"
-            :disabled="loggingOut"
+            :disabled="loggingOut || pendingOps > 0"
             @click="confirmLogout"
           >
             Keluar
