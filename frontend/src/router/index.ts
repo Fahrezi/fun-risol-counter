@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import OwnerGateView from '../views/OwnerGateView.vue'
 import BuyerView from '../views/BuyerView.vue'
+import PackagePlannerView from '../views/PackagePlannerView.vue'
 import OrderView from '../views/OrderView.vue'
 import HistoryView from '../views/HistoryView.vue'
 import DashboardView from '../views/DashboardView.vue'
@@ -14,6 +15,12 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     { path: '/', name: 'home', component: BuyerView, meta: { bare: true } },
+    {
+      path: '/paket',
+      name: 'package-planner',
+      component: PackagePlannerView,
+      meta: { bare: true },
+    },
     { path: '/yang-beli', redirect: '/' },
     {
       path: '/yang-punya-login-disini',

@@ -5,17 +5,16 @@ import type { Order } from '../lib/api'
 import CustomerAvatar from '../components/CustomerAvatar.vue'
 import FoodIcon from '../components/FoodIcon.vue'
 import { isLoggedIn } from '../lib/auth'
-import { useOrdersQuery, useStockQuery } from '../lib/queries'
+import { useBuyerSummaryQuery, useCustomerOrdersQuery } from '../lib/queries'
 
 type Range = 'daily' | 'weekly' | 'all'
 
 const appVersion = __APP_VERSION__
 
-const { data: ordersData } = useOrdersQuery()
-const allOrders = computed(() => ordersData.value ?? [])
-const orders = computed(() => allOrders.value.filter((o) => o.status === 'pending'))
-const { data: stockData } = useStockQuery()
-const stock = computed(() => stockData.value ?? [])
+const { data: summaryData } = useBuyerSummaryQuery()
+const summary = computed(() => summaryData.value)
+const buyerSummaries = computed(() => summary.value?.pending ?? [])
+const stock = computed(() => summary.value?.stock ?? [])
 const menuOpen = ref(false)
 const leaderboardOpen = ref(false)
 const stockOpen = ref(false)
@@ -37,6 +36,11 @@ function openFromMenu(target: 'leaderboard' | 'stock' | 'qr') {
 function goToDashboard() {
   menuOpen.value = false
   router.push('/owner/dashboard')
+}
+
+function goToPackagePlanner() {
+  menuOpen.value = false
+  router.push('/paket')
 }
 const qrImageSrc = '/images/qr-payment.jpeg'
 const historyCustomer = ref<string | null>(null)
@@ -86,10 +90,12 @@ function closeHistory() {
   historyCustomer.value = null
 }
 
+const { data: historyData, isPending: historyLoading } = useCustomerOrdersQuery(historyCustomer)
+
 const customerHistoryGroups = computed(() => {
   if (!historyCustomer.value) return []
   const map = new Map<string, Order[]>()
-  for (const o of orders.value) {
+  for (const o of historyData.value ?? []) {
     if (o.listName !== historyCustomer.value) continue
     const key = dateKey(o.createdAt)
     if (!map.has(key)) map.set(key, [])
@@ -148,35 +154,11 @@ const rangeLabel = computed(() => {
   return ''
 })
 
-const buyerSummaries = computed(() => {
-  const map = new Map<string, number>()
-  for (const o of orders.value) {
-    map.set(o.listName, (map.get(o.listName) ?? 0) + o.total)
-  }
-  return Array.from(map.entries())
-    .map(([name, total]) => ({ name, total }))
-    .sort((a, b) => b.total - a.total)
-})
-
-const rangedOrders = computed(() => {
-  if (range.value === 'all') return allOrders.value
-  const now = new Date()
-  const [from, to] =
-    range.value === 'daily' ? [startOfDay(now), endOfDay(now)] : [startOfWeek(now), endOfWeek(now)]
-  return allOrders.value.filter((o) => {
-    const t = new Date(o.createdAt).getTime()
-    return t >= from.getTime() && t <= to.getTime()
-  })
-})
-
 const leaderboard = computed(() => {
-  const map = new Map<string, number>()
-  for (const o of rangedOrders.value) {
-    map.set(o.listName, (map.get(o.listName) ?? 0) + o.total)
-  }
-  return Array.from(map.entries())
-    .map(([name, total]) => ({ name, total }))
-    .sort((a, b) => b.total - a.total)
+  if (!summary.value) return []
+  if (range.value === 'daily') return summary.value.today
+  if (range.value === 'weekly') return summary.value.week
+  return summary.value.allTime
 })
 
 function rankClass(idx: number) {
@@ -275,6 +257,15 @@ function rankClass(idx: number) {
         </div>
 
         <div class="flex flex-col gap-2.5">
+          <button
+            type="button"
+            class="flex items-center gap-3 bg-cyan border-2 border-ink px-3 py-2.5 text-ink font-extrabold cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
+            @click="goToPackagePlanner"
+          >
+            <img src="/icons/kardus.png" alt="" class="w-[22px] h-[22px] object-contain" />
+            Racik Paket
+          </button>
+
           <button
             type="button"
             class="flex items-center gap-3 bg-accent border-2 border-ink px-3 py-2.5 text-ink font-extrabold cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
@@ -460,7 +451,8 @@ function rankClass(idx: number) {
           <button type="button" class="modal-close" @click="closeHistory">X</button>
         </div>
 
-        <p v-if="!customerHistoryGroups.length" class="empty-text">Belum ada pesanan.</p>
+        <p v-if="historyLoading" class="empty-text">Memuat...</p>
+        <p v-else-if="!customerHistoryGroups.length" class="empty-text">Belum ada pesanan.</p>
         <div v-for="group in customerHistoryGroups" :key="group.label" class="mb-5 last:mb-0">
           <h4
             class="inline-block mb-2.5 bg-lime border-[2.5px] border-ink px-2.5 py-1 text-[0.8rem] font-black uppercase text-ink"
