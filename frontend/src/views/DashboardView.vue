@@ -9,6 +9,11 @@ const ICON_OPTIONS = [
   { value: 'risol-sayur', label: 'Risol Sayur' },
   { value: 'pisang-coklat', label: 'Pisang Coklat' },
   { value: 'ketan-serundeng', label: 'Ketan Serundeng' },
+  { value: 'bolu-ketan', label: 'Bolu Ketan' },
+  { value: 'dadar-gulung', label: 'Dadar Gulung' },
+  { value: 'kardus', label: 'Kardus' },
+  { value: 'kue-lumpur', label: 'Kue Lumpur' },
+  { value: 'lontong-sayur', label: 'Lontong Sayur' },
   { value: 'generic', label: 'Umum' },
 ]
 

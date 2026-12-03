@@ -8,6 +8,11 @@ const ICON_FILES: Record<string, string> = {
   'risol-sayur': 'risol-sayur.png',
   'pisang-coklat': 'pisang-coklat.png',
   'ketan-serundeng': 'ketan.png',
+  'bolu-ketan': 'bolu-ketan.png',
+  'dadar-gulung': 'dadar-gulung.png',
+  'kardus': 'kardus.png',
+  'kue-lumpur': 'kue-lumpur.png',
+  'lontong-sayur': 'lontong-sayur.png',
 }
 
 const src = computed(() => {
