@@ -24,6 +24,15 @@ export interface Order {
   paymentMethod: string | null
 }
 
+export interface OrderFilters {
+  status?: OrderStatus
+  customer?: string
+  since?: string
+  until?: string
+  limit?: number
+  offset?: number
+}
+
 export interface Customer {
   id: string
   name: string
@@ -47,6 +56,21 @@ export interface StockHistoryEntry {
   archivedAt: string
 }
 
+export interface BuyerSummaryEntry {
+  name: string
+  total: number
+}
+
+export interface BuyerSummary {
+  generatedAt: string
+  stockDate: string
+  stock: FoodStock[]
+  pending: BuyerSummaryEntry[]
+  allTime: BuyerSummaryEntry[]
+  today: BuyerSummaryEntry[]
+  week: BuyerSummaryEntry[]
+}
+
 const BASE = import.meta.env.VITE_API_BASE ?? '/api'
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -59,6 +83,19 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return res.json() as Promise<T>
 }
 
+function queryString(filters?: OrderFilters): string {
+  if (!filters) return ''
+  const params = new URLSearchParams()
+  if (filters.status) params.set('status', filters.status)
+  if (filters.customer) params.set('customer', filters.customer)
+  if (filters.since) params.set('since', filters.since)
+  if (filters.until) params.set('until', filters.until)
+  if (filters.limit) params.set('limit', String(filters.limit))
+  if (filters.offset) params.set('offset', String(filters.offset))
+  const qs = params.toString()
+  return qs ? `?${qs}` : ''
+}
+
 export const api = {
   getFoods: (opts?: { bypassHttpCache?: boolean }) =>
     request<Food[]>('/foods', { cache: opts?.bypassHttpCache ? 'reload' : undefined }),
@@ -68,7 +105,7 @@ export const api = {
     request<Food>(`/foods/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteFood: (id: string) => request<{ ok: boolean }>(`/foods/${id}`, { method: 'DELETE' }),
 
-  getOrders: () => request<Order[]>('/orders'),
+  getOrders: (filters?: OrderFilters) => request<Order[]>(`/orders${queryString(filters)}`),
   createOrder: (data: { listName: string; items: { foodId: string; qty: number }[] }) =>
     request<Order>('/orders', { method: 'POST', body: JSON.stringify(data) }),
   updateOrder: (id: string, data: { listName?: string; items: { foodId: string; qty: number }[] }) =>
@@ -86,6 +123,8 @@ export const api = {
     }),
   createCustomer: (data: { name: string }) =>
     request<Customer>('/customers', { method: 'POST', body: JSON.stringify(data) }),
+
+  getBuyerSummary: () => request<BuyerSummary>('/buyer/summary'),
 
   verifySecret: (value: string) =>
     request<{ ok: boolean; attemptsLeft?: number; lockedUntil?: string }>('/auth/verify', {

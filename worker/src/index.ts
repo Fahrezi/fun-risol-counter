@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import { cors } from 'hono/cors';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 
@@ -53,6 +54,14 @@ interface StockHistoryRow {
   archived_at: string;
 }
 
+interface BuyerTotalsRow {
+  name: string;
+  all_time: number;
+  pending: number;
+  today: number;
+  week: number;
+}
+
 const app = new Hono<{ Bindings: Bindings }>();
 
 app.use(
@@ -67,6 +76,7 @@ const SESSION_COOKIE = 'mmdg_session';
 const SESSION_TTL_SECONDS = 7 * 24 * 3600;
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_SECONDS = 3600;
+const SUMMARY_CACHE_SECONDS = 30;
 
 async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
@@ -83,8 +93,43 @@ function dateJakarta(iso: string): string {
   return new Date(new Date(iso).getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
-async function rolloverStock(db: D1Database): Promise<string> {
+function jakartaWeekRange(): { start: string; end: string } {
+  const jakartaNow = new Date(Date.now() + 7 * 3600 * 1000);
+  const day = jakartaNow.getUTCDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  const start = new Date(jakartaNow);
+  start.setUTCDate(start.getUTCDate() + diff);
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 6);
+  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+}
+
+function summaryCacheKey(c: Context<{ Bindings: Bindings }>): Request {
+  const url = new URL('/buyer/summary', c.req.url);
+  url.searchParams.set('__origin', c.req.header('Origin') ?? 'no-origin');
+  return new Request(url.toString(), { method: 'GET' });
+}
+
+function purgeBuyerSummary(c: Context<{ Bindings: Bindings }>) {
+  c.executionCtx.waitUntil(caches.default.delete(summaryCacheKey(c)).catch(() => undefined));
+}
+
+let cachedRolloverDay: string | null = null;
+
+async function rolloverStock(db: D1Database, force = false): Promise<string> {
   const today = todayJakarta();
+  if (!force && cachedRolloverDay === today) return today;
+
+  if (!force) {
+    const marker = await db
+      .prepare("SELECT value FROM app_meta WHERE key = 'stock_day'")
+      .first<{ value: string }>();
+    if (marker?.value === today) {
+      cachedRolloverDay = today;
+      return today;
+    }
+  }
+
   await db.batch([
     db.prepare(
       `INSERT INTO stock_history (food_id, food_name, qty, stock_date, archived_at)
@@ -95,13 +140,43 @@ async function rolloverStock(db: D1Database): Promise<string> {
     db
       .prepare('UPDATE food_stock SET qty = 0, stock_date = ? WHERE stock_date <> ?')
       .bind(today, today),
+    db
+      .prepare(
+        `INSERT INTO app_meta (key, value) VALUES ('stock_day', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .bind(today),
   ]);
+  cachedRolloverDay = today;
   return today;
+}
+
+async function readStockRows(db: D1Database, today: string) {
+  const { results } = await db
+    .prepare(
+      `SELECT f.id, f.name, f.price, f.icon,
+         COALESCE(fs.qty, 0) AS qty,
+         COALESCE(fs.stock_date, ?) AS stock_date
+       FROM foods f LEFT JOIN food_stock fs ON fs.food_id = f.id
+       ORDER BY f.rowid ASC`,
+    )
+    .bind(today)
+    .all<FoodStockRow>();
+
+  return results.map((r) => ({
+    id: r.id,
+    name: r.name,
+    price: r.price,
+    icon: r.icon,
+    qty: r.qty,
+    stockDate: r.stock_date,
+  }));
 }
 
 // --- auth ---
 
 app.post('/auth/verify', async (c) => {
+  c.header('Cache-Control', 'no-store');
   const ip = c.req.header('CF-Connecting-IP') ?? 'unknown';
   const now = new Date();
 
@@ -165,6 +240,7 @@ app.post('/auth/verify', async (c) => {
 });
 
 app.get('/auth/me', async (c) => {
+  c.header('Cache-Control', 'no-store');
   const token = getCookie(c, SESSION_COOKIE);
   if (!token) return c.json({ ok: false });
 
@@ -176,6 +252,7 @@ app.get('/auth/me', async (c) => {
 });
 
 app.post('/auth/logout', async (c) => {
+  c.header('Cache-Control', 'no-store');
   const token = getCookie(c, SESSION_COOKIE);
   if (token) {
     await c.env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
@@ -209,6 +286,7 @@ app.post('/customers', async (c) => {
   await c.env.DB.prepare('INSERT INTO customers (id, name) VALUES (?, ?)')
     .bind(customer.id, customer.name)
     .run();
+  purgeBuyerSummary(c);
   return c.json(customer);
 });
 
@@ -233,6 +311,7 @@ app.post('/foods', async (c) => {
   await c.env.DB.prepare('INSERT INTO foods (id, name, price, icon) VALUES (?, ?, ?, ?)')
     .bind(food.id, food.name, food.price, food.icon)
     .run();
+  purgeBuyerSummary(c);
   return c.json(food);
 });
 
@@ -254,6 +333,7 @@ app.patch('/foods/:id', async (c) => {
   await c.env.DB.prepare('UPDATE foods SET name = ?, price = ?, icon = ? WHERE id = ?')
     .bind(updated.name, updated.price, updated.icon, updated.id)
     .run();
+  purgeBuyerSummary(c);
   return c.json(updated);
 });
 
@@ -263,6 +343,7 @@ app.delete('/foods/:id', async (c) => {
     c.env.DB.prepare('DELETE FROM food_stock WHERE food_id = ?').bind(id),
     c.env.DB.prepare('DELETE FROM foods WHERE id = ?').bind(id),
   ]);
+  purgeBuyerSummary(c);
   return c.json({ ok: true });
 });
 
@@ -270,25 +351,8 @@ app.delete('/foods/:id', async (c) => {
 
 app.get('/stock', async (c) => {
   const today = await rolloverStock(c.env.DB);
-  const { results } = await c.env.DB.prepare(
-    `SELECT f.id, f.name, f.price, f.icon,
-       COALESCE(fs.qty, 0) AS qty,
-       COALESCE(fs.stock_date, ?) AS stock_date
-     FROM foods f LEFT JOIN food_stock fs ON fs.food_id = f.id
-     ORDER BY f.rowid ASC`,
-  )
-    .bind(today)
-    .all<FoodStockRow>();
-  return c.json(
-    results.map((r) => ({
-      id: r.id,
-      name: r.name,
-      price: r.price,
-      icon: r.icon,
-      qty: r.qty,
-      stockDate: r.stock_date,
-    })),
-  );
+  c.header('Cache-Control', 'no-store');
+  return c.json(await readStockRows(c.env.DB, today));
 });
 
 app.put('/stock/:foodId', async (c) => {
@@ -309,11 +373,13 @@ app.put('/stock/:foodId', async (c) => {
     .bind(foodId, body.qty, today)
     .run();
 
+  purgeBuyerSummary(c);
   return c.json({ foodId, qty: body.qty, stockDate: today });
 });
 
 app.get('/stock/history', async (c) => {
   await rolloverStock(c.env.DB);
+  c.header('Cache-Control', 'no-store');
   const { results } = await c.env.DB.prepare(
     'SELECT id, food_id, food_name, qty, stock_date, archived_at FROM stock_history ORDER BY id DESC LIMIT 50',
   ).all<StockHistoryRow>();
@@ -327,6 +393,70 @@ app.get('/stock/history', async (c) => {
       archivedAt: r.archived_at,
     })),
   );
+});
+
+// --- buyer summary ---
+
+app.get('/buyer/summary', async (c) => {
+  const cache = caches.default;
+  const key = summaryCacheKey(c);
+
+  try {
+    const cached = await cache.match(key);
+    if (cached) {
+      const res = new Response(cached.body, {
+        status: cached.status,
+        statusText: cached.statusText,
+        headers: cached.headers,
+      });
+      res.headers.set('X-Cache', 'HIT');
+      return res;
+    }
+  } catch {
+    // Cache API unavailable; serve from origin.
+  }
+
+  const today = await rolloverStock(c.env.DB);
+  const { start, end } = jakartaWeekRange();
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT
+       list_name AS name,
+       SUM(total) AS all_time,
+       SUM(CASE WHEN status = 'pending' THEN total ELSE 0 END) AS pending,
+       SUM(CASE WHEN date(created_at, '+7 hours') = ? THEN total ELSE 0 END) AS today,
+       SUM(CASE WHEN date(created_at, '+7 hours') BETWEEN ? AND ? THEN total ELSE 0 END) AS week
+     FROM orders
+     GROUP BY list_name`,
+  )
+    .bind(today, start, end)
+    .all<BuyerTotalsRow>();
+
+  const toEntries = (pick: (row: BuyerTotalsRow) => number) =>
+    results
+      .map((row) => ({ name: row.name, total: pick(row) }))
+      .filter((row) => row.total > 0)
+      .sort((a, b) => b.total - a.total);
+
+  const payload = {
+    generatedAt: new Date().toISOString(),
+    stockDate: today,
+    stock: await readStockRows(c.env.DB, today),
+    pending: toEntries((row) => row.pending),
+    allTime: toEntries((row) => row.all_time),
+    today: toEntries((row) => row.today),
+    week: toEntries((row) => row.week),
+  };
+
+  const res = c.json(payload);
+  res.headers.set(
+    'Cache-Control',
+    `public, max-age=0, s-maxage=${SUMMARY_CACHE_SECONDS}, must-revalidate`,
+  );
+  res.headers.set('Vary', 'Origin');
+  res.headers.set('X-Cache', 'MISS');
+  c.executionCtx.waitUntil(cache.put(key, res.clone()).catch(() => undefined));
+  return res;
 });
 
 // --- orders ---
@@ -352,7 +482,72 @@ function rowToOrder(row: OrderRow) {
 }
 
 app.get('/orders', async (c) => {
-  const { results } = await c.env.DB.prepare(`${ORDERS_SELECT} ORDER BY o.rowid DESC`).all<OrderRow>();
+  c.header('Cache-Control', 'no-store');
+
+  const clauses: string[] = [];
+  const binds: (string | number)[] = [];
+
+  const status = c.req.query('status');
+  if (status) {
+    if (status !== 'pending' && status !== 'settled') {
+      return c.json({ message: 'status must be pending or settled' }, 400);
+    }
+    clauses.push('o.status = ?');
+    binds.push(status);
+  }
+
+  const customer = c.req.query('customer');
+  if (customer) {
+    clauses.push('o.list_name = ?');
+    binds.push(customer);
+  }
+
+  const since = c.req.query('since');
+  if (since) {
+    clauses.push('o.created_at >= ?');
+    binds.push(since);
+  }
+
+  const until = c.req.query('until');
+  if (until) {
+    clauses.push('o.created_at <= ?');
+    binds.push(until);
+  }
+
+  const limitRaw = c.req.query('limit');
+  let limit = 0;
+  if (limitRaw) {
+    limit = Number(limitRaw);
+    if (!Number.isInteger(limit) || limit < 0 || limit > 500) {
+      return c.json({ message: 'limit must be an integer between 0 and 500' }, 400);
+    }
+  }
+
+  const offsetRaw = c.req.query('offset');
+  let offset = 0;
+  if (offsetRaw) {
+    offset = Number(offsetRaw);
+    if (!Number.isInteger(offset) || offset < 0) {
+      return c.json({ message: 'offset must be a non-negative integer' }, 400);
+    }
+  }
+
+  let sql = ORDERS_SELECT;
+  if (clauses.length) sql += ` WHERE ${clauses.join(' AND ')}`;
+  sql += ' ORDER BY o.rowid DESC';
+  if (limit > 0) {
+    sql += ' LIMIT ?';
+    binds.push(limit);
+    if (offset > 0) {
+      sql += ' OFFSET ?';
+      binds.push(offset);
+    }
+  }
+
+  const stmt = binds.length
+    ? c.env.DB.prepare(sql).bind(...binds)
+    : c.env.DB.prepare(sql);
+  const { results } = await stmt.all<OrderRow>();
   return c.json(results.map(rowToOrder));
 });
 
@@ -418,6 +613,7 @@ app.post('/orders', async (c) => {
     ),
   ];
   await c.env.DB.batch(statements);
+  purgeBuyerSummary(c);
 
   return c.json(order);
 });
@@ -511,6 +707,7 @@ app.patch('/orders/:id', async (c) => {
     ),
   ];
   await c.env.DB.batch(statements);
+  purgeBuyerSummary(c);
 
   const { results } = await c.env.DB.prepare(`${ORDERS_SELECT} WHERE o.id = ?`)
     .bind(id)
@@ -536,6 +733,7 @@ app.patch('/orders/:id/status', async (c) => {
   await c.env.DB.prepare('UPDATE orders SET status = ?, payment_method = ? WHERE id = ?')
     .bind(body.status, paymentMethod, id)
     .run();
+  purgeBuyerSummary(c);
 
   return c.json({ id, status: body.status, paymentMethod });
 });
@@ -569,7 +767,13 @@ app.delete('/orders/:id', async (c) => {
   }
 
   await c.env.DB.batch(statements);
+  purgeBuyerSummary(c);
   return c.json({ ok: true });
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(_event: ScheduledEvent, env: Bindings, _ctx: ExecutionContext) {
+    await rolloverStock(env.DB, true);
+  },
+};

@@ -1,6 +1,14 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import type { MaybeRefOrGetter } from 'vue'
-import { api, type Customer, type Food, type FoodStock, type Order, type OrderStatus } from './api'
+import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/vue-query'
+import { computed, toValue, type MaybeRefOrGetter } from 'vue'
+import {
+  api,
+  type Customer,
+  type Food,
+  type FoodStock,
+  type Order,
+  type OrderFilters,
+  type OrderStatus,
+} from './api'
 
 export interface OutboxOp {
   id: string
@@ -97,14 +105,39 @@ export const queryKeys = {
   customers: ['customers'] as const,
   stock: ['stock'] as const,
   stockHistory: ['stock-history'] as const,
+  buyerSummary: ['buyer-summary'] as const,
 }
 
 export function useFoodsQuery() {
   return useQuery({ queryKey: queryKeys.foods, queryFn: () => api.getFoods() })
 }
 
-export function useOrdersQuery() {
-  return useQuery({ queryKey: queryKeys.orders, queryFn: api.getOrders })
+export function useOrdersQuery(filters?: OrderFilters) {
+  return useQuery({
+    queryKey: (filters ? ['orders', filters] : queryKeys.orders) as QueryKey,
+    queryFn: () => api.getOrders(filters),
+  })
+}
+
+export function useCustomerOrdersQuery(name: MaybeRefOrGetter<string | null>) {
+  return useQuery({
+    queryKey: computed(
+      () => ['orders', { customer: toValue(name), status: 'pending' }] as const,
+    ),
+    queryFn: () => api.getOrders({ customer: toValue(name) ?? undefined, status: 'pending' }),
+    enabled: computed(() => !!toValue(name)),
+  })
+}
+
+export function useBuyerSummaryQuery() {
+  return useQuery({
+    queryKey: queryKeys.buyerSummary,
+    queryFn: () => api.getBuyerSummary(),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+  })
 }
 
 export function useCustomersQuery() {
@@ -186,6 +219,7 @@ export function useCreateOrderMutation() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.orders })
       qc.invalidateQueries({ queryKey: queryKeys.stock })
+      qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
     },
   })
 }
@@ -198,6 +232,7 @@ export function useUpdateOrderMutation() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.orders })
       qc.invalidateQueries({ queryKey: queryKeys.stock })
+      qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
     },
   })
 }
@@ -209,6 +244,7 @@ export function useDeleteOrderMutation() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.orders })
       qc.invalidateQueries({ queryKey: queryKeys.stock })
+      qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
     },
   })
 }
@@ -228,6 +264,7 @@ export function useUpdateOrderStatusMutation() {
           ),
         )
       }
+      qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
     },
   })
 }
@@ -265,6 +302,7 @@ export function useSetStockMutation() {
           stock.map((s) => (s.id === res.foodId ? { ...s, qty: res.qty } : s)),
         )
       }
+      qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
     },
   })
 }
