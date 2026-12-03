@@ -1,12 +1,27 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import FoodIcon from '../components/FoodIcon.vue'
 import { useBuyerSummaryQuery } from '../lib/queries'
-import { aggregateStats, levelFor, STAT_META } from '../lib/packageStats'
+import { aggregateStats, levelFor, MAX_PACKAGE_ITEMS, STAT_META } from '../lib/packageStats'
 
 const router = useRouter()
 const { data: summaryData, isPending, isError, refetch } = useBuyerSummaryQuery()
+
+type PackageSize = 'kecil' | 'sedang'
+type TabKey = 'kue' | 'kardus'
+
+const SIZE_OPTIONS = [
+  { key: 'kecil', label: 'Kecil', max: MAX_PACKAGE_ITEMS },
+  { key: 'sedang', label: 'Sedang', max: 6 },
+] as const
+
+const tab = ref<TabKey>('kue')
+const size = ref<PackageSize>('kecil')
+const maxItems = computed(
+  () => SIZE_OPTIONS.find((option) => option.key === size.value)?.max ?? MAX_PACKAGE_ITEMS,
+)
+const kardusVw = computed(() => (size.value === 'sedang' ? 96 : 70))
 
 const stock = computed(() => summaryData.value?.stock ?? [])
 const selectedIds = ref<string[]>([])
@@ -15,7 +30,7 @@ const selectedItems = computed(() =>
 )
 const total = computed(() => selectedItems.value.reduce((sum, item) => sum + item.price, 0))
 const stats = computed(() => aggregateStats(selectedItems.value.map((item) => item.icon)))
-const selectedIconSize = computed(() => (selectedItems.value.length > 4 ? 38 : 50))
+const atCapacity = computed(() => selectedIds.value.length >= maxItems.value)
 const levels = computed(() => ({
   sweet: levelFor(stats.value.sweet),
   savory: levelFor(stats.value.savory),
@@ -36,6 +51,119 @@ const currency = new Intl.NumberFormat('id-ID', {
   maximumFractionDigits: 0,
 })
 
+const expanded = ref(true)
+const dragging = ref(false)
+const dragHeight = ref(0)
+
+const SHEET_MAX_VH = 30
+const SHEET_MIN_PX = 132
+
+const handleEl = ref<HTMLElement | null>(null)
+const stageEl = ref<HTMLElement | null>(null)
+const viewportW = ref(0)
+const viewportH = ref(0)
+const stageW = ref(0)
+const stageH = ref(0)
+const handleH = ref(0)
+
+const expandedHeight = computed(() =>
+  Math.max(SHEET_MIN_PX, Math.round((viewportH.value * SHEET_MAX_VH) / 100)),
+)
+const collapsedHeight = computed(() => {
+  const peek = handleH.value ? handleH.value + 8 : SHEET_MIN_PX
+  return Math.min(expandedHeight.value, peek)
+})
+const sheetHeight = computed(() =>
+  dragging.value ? dragHeight.value : expanded.value ? expandedHeight.value : collapsedHeight.value,
+)
+
+const kardusSide = computed(() => {
+  const target = Math.round((viewportW.value * kardusVw.value) / 100)
+  if (!target) return 0
+  const limit = Math.min(stageW.value || target, stageH.value || target)
+  return Math.max(120, Math.min(target, limit))
+})
+
+function measure() {
+  viewportW.value = window.innerWidth
+  viewportH.value = window.innerHeight
+  handleH.value = handleEl.value?.offsetHeight ?? 0
+  stageW.value = stageEl.value?.clientWidth ?? 0
+  stageH.value = stageEl.value?.clientHeight ?? 0
+}
+
+let handleObserver: ResizeObserver | null = null
+let stageObserver: ResizeObserver | null = null
+
+function observeElements() {
+  handleObserver?.disconnect()
+  stageObserver?.disconnect()
+  handleObserver = stageObserver = null
+
+  if (handleEl.value) {
+    handleObserver = new ResizeObserver(measure)
+    handleObserver.observe(handleEl.value)
+  }
+  if (stageEl.value) {
+    stageObserver = new ResizeObserver(measure)
+    stageObserver.observe(stageEl.value)
+  }
+}
+
+async function remeasure() {
+  await nextTick()
+  measure()
+  observeElements()
+}
+
+watch(() => stock.value.length, remeasure)
+watch(tab, remeasure)
+
+onMounted(async () => {
+  measure()
+  window.addEventListener('resize', measure)
+  await remeasure()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', measure)
+  handleObserver?.disconnect()
+  stageObserver?.disconnect()
+})
+
+watch(maxItems, (max) => {
+  if (selectedIds.value.length > max) selectedIds.value = selectedIds.value.slice(0, max)
+})
+
+let startY = 0
+let startHeight = 0
+let moved = false
+
+function onPointerDown(event: PointerEvent) {
+  dragging.value = true
+  moved = false
+  startY = event.clientY
+  startHeight = sheetHeight.value
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+}
+
+function onPointerMove(event: PointerEvent) {
+  if (!dragging.value) return
+  const delta = startY - event.clientY
+  if (Math.abs(delta) > 4) moved = true
+  dragHeight.value = Math.min(
+    expandedHeight.value,
+    Math.max(collapsedHeight.value, startHeight + delta),
+  )
+}
+
+function onPointerUp() {
+  if (!dragging.value) return
+  const mid = (expandedHeight.value + collapsedHeight.value) / 2
+  expanded.value = moved ? dragHeight.value > mid : !expanded.value
+  dragging.value = false
+}
+
 function isSelected(id: string) {
   return selectedIds.value.includes(id)
 }
@@ -45,8 +173,9 @@ function toggle(id: string) {
     selectedIds.value = selectedIds.value.filter((selectedId) => selectedId !== id)
     return
   }
+  if (selectedIds.value.length >= maxItems.value) return
   const item = stock.value.find((stockItem) => stockItem.id === id)
-  if (!item || item.qty <= 0) return
+  if (!item) return
   selectedIds.value = [...selectedIds.value, id]
 }
 
@@ -58,7 +187,7 @@ function reset() {
 <template>
   <div class="h-svh bg-cream flex flex-col overflow-hidden">
     <header
-      class="max-w-180 w-full shrink-0 mx-auto px-3.5 pt-4 pb-4 sm:px-5 sm:pt-5 flex items-center justify-between gap-3"
+      class="max-w-180 w-full shrink-0 mx-auto px-3.5 pt-4 pb-3 sm:px-5 sm:pt-5 flex items-center justify-between gap-3"
     >
       <button
         type="button"
@@ -95,146 +224,218 @@ function reset() {
       </button>
     </header>
 
-    <main class="flex-1 min-h-0 overflow-y-auto px-3.5 pb-4 sm:px-5">
-      <div class="max-w-180 mx-auto flex flex-col gap-5">
-      <section>
-        <div class="flex items-end justify-between gap-3 mb-2.5">
-          <h2 class="m-0 text-[0.95rem] font-black uppercase">Pilih Kue</h2>
-          <span class="text-[0.68rem] font-bold text-muted">
-            {{ stock.length ? `${stock.length} menu` : '—' }}
-          </span>
-        </div>
-
-        <p v-if="isPending && !stock.length" class="empty-text">Memuat kue...</p>
-        <template v-else>
-          <div v-if="stock.length" class="flex gap-3 overflow-x-auto pb-2 -mx-1 px-1 snap-x">
-            <button
-              v-for="item in stock"
-              :key="item.id"
-              type="button"
-              class="relative shrink-0 w-[148px] snap-start text-left bg-white border-[3px] border-ink p-2.5 shadow-[3px_3px_0_#000] cursor-pointer transition-transform active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-45 disabled:cursor-not-allowed disabled:shadow-none disabled:active:translate-x-0 disabled:active:translate-y-0"
-              :class="isSelected(item.id) ? 'bg-accent -translate-y-0.5' : ''"
-              :disabled="item.qty <= 0 && !isSelected(item.id)"
-              :aria-pressed="isSelected(item.id)"
-              @click="toggle(item.id)"
-            >
-              <div class="flex items-start justify-between gap-1">
-                <FoodIcon :icon="item.icon" :size="44" />
-                <span
-                  v-if="isSelected(item.id)"
-                  class="w-6 h-6 bg-ink text-white flex items-center justify-center font-black text-[0.8rem]"
-                  aria-hidden="true"
-                >
-                  ✓
-                </span>
-              </div>
-              <p class="mt-2 mb-0 font-extrabold text-[0.82rem] leading-tight line-clamp-2 min-h-[2.1em]">
-                {{ item.name }}
-              </p>
-              <p class="mt-1 mb-0 font-black text-[0.8rem]">{{ currency.format(item.price) }}</p>
-              <p
-                class="mt-0.5 mb-0 text-[0.66rem] font-bold uppercase"
-                :class="item.qty > 0 ? 'text-muted' : 'text-accent2'"
-              >
-                {{ item.qty > 0 ? `Sisa ${item.qty}` : 'Habis' }}
-              </p>
-            </button>
-          </div>
-          <p v-else-if="!isError" class="empty-text">Belum ada kue tersedia hari ini.</p>
-          <p
-            v-if="isError"
-            class="mt-2 mb-0 flex items-center justify-between gap-2 border-2 border-ink bg-white px-2.5 py-2 text-[0.7rem] font-bold text-ink"
-          >
-            <span>{{ stock.length ? 'Gagal memperbarui, data terakhir dipakai.' : 'Gagal memuat kue.' }}</span>
-            <button
-              type="button"
-              class="shrink-0 border-2 border-ink bg-accent px-2 py-1 text-[0.66rem] font-black uppercase cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
-              @click="refetch()"
-            >
-              Coba lagi
-            </button>
-          </p>
-        </template>
-      </section>
-
-      <section class="relative mx-auto w-full max-w-[360px]">
-        <img
-          src="/icons/kardus.png"
-          alt="Kardus paket"
-          class="block w-full select-none"
-          draggable="false"
-        />
+    <main class="flex-1 min-h-0 overflow-y-auto px-3.5 pb-3 sm:px-5">
+      <div class="max-w-180 mx-auto h-full flex flex-col gap-3">
         <div
-          class="absolute left-[30%] right-[16%] top-[41%] bottom-[20%] flex flex-wrap content-center justify-center gap-1.5"
-        >
-          <FoodIcon
-            v-for="item in selectedItems"
-            :key="item.id"
-            :icon="item.icon"
-            :size="selectedIconSize"
-            class="drop-shadow-[2px_2px_0_rgba(0,0,0,0.35)]"
-          />
-        </div>
-        <p
-          v-if="!selectedItems.length && stock.length"
-          class="absolute inset-x-0 top-[52%] -translate-y-1/2 text-center px-6 text-[0.78rem] font-extrabold uppercase text-ink/55"
-        >
-          Pilih kue untuk mulai
-        </p>
-      </section>
-
-      <p class="text-center text-[0.7rem] font-bold text-muted -mt-2">
-        Ketuk kue untuk masuk atau keluar dari kardus.
-      </p>
-      </div>
-    </main>
-
-    <footer class="shrink-0 px-3.5 pb-4 pt-2 sm:px-5">
-      <div class="max-w-180 mx-auto w-full">
-        <div
-          class="w-full max-w-[420px] mx-auto sm:ml-auto sm:mr-0 bg-white border-[3px] border-ink shadow-[5px_5px_0_#000] px-3.5 py-3"
+          class="shrink-0 bg-white border-[3px] border-ink shadow-[5px_5px_0_#000] px-3.5 py-3"
           role="status"
           aria-live="polite"
           aria-label="Ringkasan paket"
         >
-      <div class="flex items-center justify-between gap-3">
-        <span class="text-[0.7rem] font-black uppercase tracking-[0.08em]">Ringkasan Paket</span>
-        <span class="text-[0.68rem] font-extrabold text-muted">{{ selectedItems.length }} kue</span>
-      </div>
-
-      <div class="flex items-end justify-between gap-3 mt-0.5">
-        <span class="text-[0.72rem] font-extrabold text-muted">Total</span>
-        <span class="text-[1.35rem] font-black leading-none">{{ currency.format(total) }}</span>
-      </div>
-
-      <p class="mt-1 mb-0 text-[0.68rem] font-semibold text-muted truncate">{{ selectedNames }}</p>
-
-      <div class="mt-2 flex flex-col gap-1">
-        <div
-          v-for="row in statRows"
-          :key="row.key"
-          class="grid grid-cols-[92px_1fr_34px] items-center gap-2"
-        >
-          <span class="text-[0.66rem] font-black uppercase leading-none">{{ row.label }}</span>
-          <div class="flex gap-1">
-            <span
-              v-for="segment in 5"
-              :key="segment"
-              class="h-2.5 flex-1 border-2 border-ink"
-              :class="segment <= row.level ? row.barClass : 'bg-cream'"
-            />
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-[0.7rem] font-black uppercase tracking-[0.08em]">Ringkasan Paket</span>
+            <span class="text-[0.68rem] font-extrabold text-muted">
+              {{ selectedIds.length }}/{{ MAX_PACKAGE_ITEMS }} kue
+            </span>
           </div>
-          <span class="text-right text-[0.64rem] font-black">Lv {{ row.level }}</span>
+
+          <div class="flex items-end justify-between gap-3 mt-0.5">
+            <span class="text-[0.72rem] font-extrabold text-muted">Total</span>
+            <span class="text-[1.35rem] font-black leading-none">{{ currency.format(total) }}</span>
+          </div>
+
+          <p class="mt-1 mb-0 text-[0.68rem] font-semibold text-muted truncate">{{ selectedNames }}</p>
+
+          <div class="mt-2 flex flex-col gap-1">
+            <div
+              v-for="row in statRows"
+              :key="row.key"
+              class="grid grid-cols-[92px_1fr_34px] items-center gap-2"
+            >
+              <span class="text-[0.66rem] font-black uppercase leading-none">{{ row.label }}</span>
+              <div class="flex gap-1">
+                <span
+                  v-for="segment in 5"
+                  :key="segment"
+                  class="h-2.5 flex-1 border-2 border-ink"
+                  :class="segment <= row.level ? row.barClass : 'bg-cream'"
+                />
+              </div>
+              <span class="text-right text-[0.64rem] font-black">Lv {{ row.level }}</span>
+            </div>
+          </div>
+        </div>
+
+        <section ref="stageEl" class="relative flex-1 min-h-0 flex items-center justify-center">
+          <div class="relative" :style="{ width: `${kardusSide}px`, height: `${kardusSide}px` }">
+            <img
+              src="/icons/kardus.png"
+              alt="Kardus paket"
+              class="absolute inset-0 block w-full h-full object-contain select-none"
+              draggable="false"
+            />
+            <div
+              class="absolute left-[24%] right-[11%] top-[33%] bottom-[13%] grid place-content-center place-items-center gap-1.5"
+              :class="size === 'sedang' ? 'grid-cols-3' : 'grid-cols-2'"
+            >
+              <div
+                v-for="item in selectedItems"
+                :key="item.id"
+                class="w-full aspect-square flex items-center justify-center"
+              >
+                <FoodIcon
+                  :icon="item.icon"
+                  :size="64"
+                  class="w-full h-full drop-shadow-[2px_2px_0_rgba(0,0,0,0.35)]"
+                />
+              </div>
+            </div>
+            <p
+              v-if="!selectedItems.length && stock.length"
+              class="absolute inset-x-0 top-[52%] -translate-y-1/2 text-center px-6 text-[0.78rem] font-extrabold uppercase text-ink/55"
+            >
+              Pilih kue untuk mulai
+            </p>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <section
+      class="mx-3.5 mb-3 shrink-0 bg-white border-[3px] border-ink shadow-[5px_5px_0_#000] overflow-hidden flex flex-col sm:mx-5"
+      :class="dragging ? 'transition-none' : 'transition-[height] duration-200'"
+      :style="{ height: `${sheetHeight}px` }"
+    >
+      <div
+        ref="handleEl"
+        class="shrink-0 px-3.5 pt-2 pb-2 cursor-grab active:cursor-grabbing select-none"
+        style="touch-action: none"
+        role="button"
+        tabindex="0"
+        :aria-expanded="expanded"
+        aria-controls="sheet-body"
+        @pointerdown="onPointerDown"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointercancel="onPointerUp"
+        @keydown.enter.prevent="expanded = !expanded"
+        @keydown.space.prevent="expanded = !expanded"
+      >
+        <span class="block w-10 h-1.5 bg-ink/30 mx-auto" aria-hidden="true" />
+
+        <div class="mt-1.5 flex items-end justify-between gap-3">
+          <div>
+            <h2 class="m-0 text-[0.95rem] font-black uppercase">Racik Kardus</h2>
+            <p class="m-0 text-[0.64rem] font-bold text-muted">
+              {{ size === 'sedang' ? 'Sedang' : 'Kecil' }} · maks {{ maxItems }} kue
+            </p>
+          </div>
+          <span class="text-[0.72rem] font-black tabular-nums">
+            {{ selectedIds.length }}/{{ maxItems }}
+          </span>
+        </div>
+
+        <div class="mt-2 flex gap-2" role="tablist" aria-label="Pilihan kardus">
+          <button
+            type="button"
+            role="tab"
+            class="tab-btn"
+            :class="tab === 'kue' ? 'active' : ''"
+            :aria-selected="tab === 'kue'"
+            @pointerdown.stop
+            @click="tab = 'kue'"
+          >
+            Kue
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tab-btn"
+            :class="tab === 'kardus' ? 'active' : ''"
+            :aria-selected="tab === 'kardus'"
+            @pointerdown.stop
+            @click="tab = 'kardus'"
+          >
+            Kardus
+          </button>
         </div>
       </div>
 
-      <p
-        class="mt-1.5 mb-0 text-center text-[0.62rem] font-bold uppercase tracking-wide text-muted"
-      >
-        Hanya rencana, belum dipesan.
-      </p>
+      <div id="sheet-body" class="flex-1 min-h-0 overflow-x-auto overflow-y-hidden overscroll-contain">
+        <template v-if="tab === 'kue'">
+          <p v-if="isPending && !stock.length" class="empty-text px-3.5">Memuat kue...</p>
+          <template v-else>
+            <div
+              v-if="stock.length"
+              class="flex h-full gap-2 px-3.5 pb-3 snap-x snap-proximity"
+            >
+              <button
+                v-for="item in stock"
+                :key="item.id"
+                type="button"
+                class="relative shrink-0 snap-start flex flex-col items-center text-center bg-white border-[3px] border-ink px-1 py-1.5 shadow-[3px_3px_0_#000] cursor-pointer active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none disabled:active:translate-x-0 disabled:active:translate-y-0"
+                :style="{ flexBasis: 'calc((100% - 24px) / 3.5)' }"
+                :class="isSelected(item.id) ? 'bg-accent -translate-y-0.5' : ''"
+                :disabled="!isSelected(item.id) && atCapacity"
+                :aria-pressed="isSelected(item.id)"
+                @click="toggle(item.id)"
+              >
+                <p
+                  class="m-0 w-full font-extrabold text-[0.6rem] leading-tight line-clamp-1"
+                  :title="item.name"
+                >
+                  {{ item.name }}
+                </p>
+                <div class="w-full flex-1 min-h-0 flex items-center justify-center py-0.5">
+                  <FoodIcon :icon="item.icon" :size="96" class="w-full h-full" />
+                </div>
+                <p class="m-0 font-black text-[0.62rem] leading-none">
+                  {{ currency.format(item.price) }}
+                </p>
+                <span
+                  v-if="isSelected(item.id)"
+                  class="absolute top-1 right-1 w-4 h-4 bg-ink text-white flex items-center justify-center font-black text-[0.6rem]"
+                  aria-hidden="true"
+                >
+                  ✓
+                </span>
+              </button>
+              <div class="shrink-0 w-1.5" aria-hidden="true" />
+            </div>
+            <p v-else-if="!isError" class="empty-text px-3.5">Belum ada kue tersedia hari ini.</p>
+            <p
+              v-if="isError"
+              class="mx-3.5 mb-3 flex items-center justify-between gap-2 border-2 border-ink bg-white px-2.5 py-2 text-[0.7rem] font-bold text-ink"
+            >
+              <span>{{ stock.length ? 'Gagal memperbarui, data terakhir dipakai.' : 'Gagal memuat kue.' }}</span>
+              <button
+                type="button"
+                class="shrink-0 border-2 border-ink bg-accent px-2 py-1 text-[0.66rem] font-black uppercase cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
+                @click="refetch()"
+              >
+                Coba lagi
+              </button>
+            </p>
+          </template>
+        </template>
+
+        <div v-else class="grid grid-cols-2 gap-2 px-3.5 pb-3">
+          <button
+            v-for="option in SIZE_OPTIONS"
+            :key="option.key"
+            type="button"
+            class="flex flex-col items-start gap-0.5 bg-white border-[3px] border-ink px-2.5 py-2 shadow-[3px_3px_0_#000] cursor-pointer text-left active:translate-x-0.5 active:translate-y-0.5 active:shadow-none"
+            :class="size === option.key ? 'bg-accent' : ''"
+            :aria-pressed="size === option.key"
+            @click="size = option.key"
+          >
+            <span class="text-[0.82rem] font-black uppercase leading-none">{{ option.label }}</span>
+            <span class="text-[0.62rem] font-bold uppercase text-muted">
+              Maks {{ option.max }} kue
+            </span>
+          </button>
         </div>
       </div>
-    </footer>
+    </section>
   </div>
 </template>

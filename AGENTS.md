@@ -58,7 +58,7 @@ CI: `.github/workflows/deploy.yml` deploys worker then frontend on push to `main
 - `BuyerView` uses `/buyer/summary` and only fetches `/orders?customer=...&status=pending` when a history modal opens. Keep it that way; loading all orders for the buyer page is the original D1 read blowup.
 - `src/App.vue` — header (logout, menu, pending-sync badge), offline banner, logout blocked while outbox non-empty.
 - Views: `BuyerView` (home), `PackagePlannerView` (buyer package planner at `/paket`, planner-only), `OrderView` (owner order taking), `OrderStatusView` (settlement/export), `HistoryView`, `DashboardView` (menu CRUD), `StockView`, `CustomerNewView`, `OwnerGateView`, `ForbiddenView`.
-- `PackagePlannerView` toggles one of each in-stock menu item into a kardus and shows total price + Manis/Gurih/Mengenyangkan levels. Stats are icon-based (`src/lib/packageStats.ts`), averaged per package, with no order or stock writes.
+- `PackagePlannerView` toggles up to 4 distinct menu items into a kardus and shows total price + Manis/Gurih/Mengenyangkan levels. Selection is independent of stock (`qty` is display-only), the picker lives in a draggable bottom sheet (3 columns, 2 rows collapsed, max 50vh), and stats are averaged per package. No order or stock writes.
 - Components: `FoodIcon.vue`, `CustomerAvatar.vue`.
 - Version comes from `__APP_VERSION__` (`frontend/package.json` version) shown in footer. Bump version when releasing.
 

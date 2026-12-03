@@ -8,6 +8,8 @@ export interface PackageStats {
 
 export const DEFAULT_STATS: PackageStats = { sweet: 50, savory: 50, filling: 50 }
 
+export const MAX_PACKAGE_ITEMS = 4
+
 export const ICON_STATS: Record<string, PackageStats> = {
   'risol-mayo': { sweet: 20, savory: 70, filling: 60 },
   'risol-sayur': { sweet: 10, savory: 75, filling: 55 },
