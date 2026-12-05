@@ -3,13 +3,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import FoodIcon from '../components/FoodIcon.vue'
 import { useBuyerSummaryQuery } from '../lib/queries'
+import type { FoodStock } from '../lib/api'
 import { aggregateStats, levelFor, MAX_PACKAGE_ITEMS, STAT_META } from '../lib/packageStats'
 
 const router = useRouter()
 const { data: summaryData, isPending, isError, refetch } = useBuyerSummaryQuery()
 
 type PackageSize = 'kecil' | 'sedang'
-type TabKey = 'kue' | 'kardus'
+type TabKey = 'kue' | 'paket' | 'kardus'
 
 const SIZE_OPTIONS = [
   { key: 'kecil', label: 'Kecil', max: MAX_PACKAGE_ITEMS },
@@ -44,6 +45,56 @@ const selectedNames = computed(() =>
     ? selectedItems.value.map((item) => item.name).join(', ')
     : 'Belum ada kue dipilih',
 )
+
+interface PackagePreset {
+  name: string
+  items: string[]
+}
+
+const PACKAGE_PRESETS: PackagePreset[] = [
+  { name: 'Basic', items: ['Risol Mayo', 'Risol Sayur', 'Piscok'] },
+  { name: 'Umum', items: ['Risol Sayur', 'Lontong Sayur', 'Kue Lumpur'] },
+  { name: 'Gen Z', items: ['Risol Mayo', 'Bolu Ketan Hitam', 'Lontong Sayur'] },
+]
+
+const PACKAGE_ALIASES: Record<string, string[]> = {
+  piscok: ['pisang coklat'],
+  boluketanhitam: ['bolu ketan'],
+}
+
+function normalizeName(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+function resolvePackageItems(preset: PackagePreset): FoodStock[] {
+  const items: FoodStock[] = []
+  for (const name of preset.items) {
+    const key = normalizeName(name)
+    const candidates = [key, ...(PACKAGE_ALIASES[key] ?? []).map(normalizeName)]
+    const item = stock.value.find((stockItem) =>
+      candidates.includes(normalizeName(stockItem.name)),
+    )
+    if (item) items.push(item)
+  }
+  return items
+}
+
+function resolvePackageIds(preset: PackagePreset): string[] {
+  return [...new Set(resolvePackageItems(preset).map((item) => item.id))]
+}
+
+function applyPackage(preset: PackagePreset) {
+  selectedIds.value = resolvePackageIds(preset).slice(0, maxItems.value)
+}
+
+function isPackageActive(preset: PackagePreset) {
+  const ids = resolvePackageIds(preset)
+  return (
+    ids.length > 0 &&
+    ids.length === selectedIds.value.length &&
+    ids.every((id) => selectedIds.value.includes(id))
+  )
+}
 
 const currency = new Intl.NumberFormat('id-ID', {
   style: 'currency',
@@ -83,6 +134,26 @@ const kardusSide = computed(() => {
   const limit = Math.min(stageW.value || target, stageH.value || target)
   return Math.max(120, Math.min(target, limit))
 })
+
+const previewIconSize = computed(() => Math.max(60, Math.round(kardusSide.value * 0.32) + 4))
+const previewPerRow = computed(() => (size.value === 'sedang' ? 3 : 2))
+const previewRows = computed(() => {
+  const rows = []
+  for (let index = 0; index < selectedItems.value.length; index += previewPerRow.value) {
+    rows.push(selectedItems.value.slice(index, index + previewPerRow.value))
+  }
+  return rows
+})
+const previewStep = computed(() => {
+  const size = previewIconSize.value
+  const perRow = Math.min(previewPerRow.value, selectedItems.value.length)
+  if (perRow <= 1) return size
+
+  const available = kardusSide.value * 0.84
+  const fitStep = (available - size) / (perRow - 1)
+  return Math.max(0, Math.min(size * 0.55, fitStep))
+})
+const sizeLabel = computed(() => (size.value === 'sedang' ? 'Sedang' : 'Kecil'))
 
 function measure() {
   viewportW.value = window.innerWidth
@@ -235,7 +306,7 @@ function reset() {
           <div class="flex items-center justify-between gap-3">
             <span class="text-[0.7rem] font-black uppercase tracking-[0.08em]">Ringkasan Paket</span>
             <span class="text-[0.68rem] font-extrabold text-muted">
-              {{ selectedIds.length }}/{{ MAX_PACKAGE_ITEMS }} kue
+              {{ selectedIds.length }}/{{ maxItems }} kue
             </span>
           </div>
 
@@ -275,20 +346,49 @@ function reset() {
               draggable="false"
             />
             <div
-              class="absolute left-[24%] right-[11%] top-[33%] bottom-[13%] grid place-content-center place-items-center gap-1.5"
-              :class="size === 'sedang' ? 'grid-cols-3' : 'grid-cols-2'"
+              class="absolute left-[8%] right-[8%] top-[30%] bottom-[10%] -translate-y-5 flex flex-col items-center justify-center"
             >
               <div
-                v-for="item in selectedItems"
-                :key="item.id"
-                class="w-full aspect-square flex items-center justify-center"
+                v-for="(row, rowIndex) in previewRows"
+                :key="rowIndex"
+                class="relative flex items-center justify-center"
+                :style="{
+                  zIndex: rowIndex + 1,
+                  marginTop:
+                    rowIndex === 0 ? '0px' : `-${Math.round(previewIconSize - previewStep)}px`,
+                }"
               >
-                <FoodIcon
-                  :icon="item.icon"
-                  :size="64"
-                  class="w-full h-full drop-shadow-[2px_2px_0_rgba(0,0,0,0.35)]"
-                />
+                <div
+                  v-for="(item, index) in row"
+                  :key="item.id"
+                  class="relative shrink-0"
+                  :style="{
+                    zIndex: index + 1,
+                    marginLeft: index === 0 ? '0px' : `-${Math.round(previewIconSize - previewStep)}px`,
+                  }"
+                >
+                  <FoodIcon
+                    :icon="item.icon"
+                    :size="previewIconSize"
+                    class="drop-shadow-[2px_2px_0_rgba(0,0,0,0.35)]"
+                    style="transform: skew(16deg, 339deg)"
+                  />
+                </div>
               </div>
+            </div>
+            <div
+              class="absolute top-[18px] left-1/2 -translate-x-1/2 z-30 border-[3px] border-ink bg-white px-2.5 py-1.5 shadow-[3px_3px_0_#000]"
+            >
+              <span class="block text-[0.72rem] font-black uppercase leading-none">
+                {{ sizeLabel }}
+              </span>
+              <span class="mt-1 block text-[0.62rem] font-bold leading-none text-muted">
+                max {{ maxItems }} kue
+              </span>
+              <span
+                class="absolute -bottom-[7px] left-1/2 -translate-x-1/2 h-3 w-3 rotate-45 border-b-[3px] border-r-[3px] border-ink bg-white"
+                aria-hidden="true"
+              />
             </div>
             <p
               v-if="!selectedItems.length && stock.length"
@@ -351,6 +451,17 @@ function reset() {
             type="button"
             role="tab"
             class="tab-btn"
+            :class="tab === 'paket' ? 'active' : ''"
+            :aria-selected="tab === 'paket'"
+            @pointerdown.stop
+            @click="tab = 'paket'"
+          >
+            Paket
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tab-btn"
             :class="tab === 'kardus' ? 'active' : ''"
             :aria-selected="tab === 'kardus'"
             @pointerdown.stop
@@ -373,7 +484,7 @@ function reset() {
                 v-for="item in stock"
                 :key="item.id"
                 type="button"
-                class="relative shrink-0 snap-start flex flex-col items-center text-center bg-white border-[3px] border-ink px-1 py-1.5 shadow-[3px_3px_0_#000] cursor-pointer active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none disabled:active:translate-x-0 disabled:active:translate-y-0"
+                class="relative shrink-0 snap-start flex flex-col items-center text-center bg-white border-[3px] border-ink px-1 py-1.5 shadow-[3px_3px_0_#000] cursor-pointer active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none disabled:active:translate-x-0 disabled:active:translate-y-0 overflow-hidden"
                 :style="{ flexBasis: 'calc((100% - 24px) / 3.5)' }"
                 :class="isSelected(item.id) ? 'bg-accent -translate-y-0.5' : ''"
                 :disabled="!isSelected(item.id) && atCapacity"
@@ -381,20 +492,24 @@ function reset() {
                 @click="toggle(item.id)"
               >
                 <p
-                  class="m-0 w-full font-extrabold text-[0.6rem] leading-tight line-clamp-1"
+                  class="relative z-10 m-0 w-full font-extrabold text-[0.6rem] leading-tight line-clamp-1"
                   :title="item.name"
                 >
                   {{ item.name }}
                 </p>
-                <div class="w-full flex-1 min-h-0 flex items-center justify-center py-0.5">
-                  <FoodIcon :icon="item.icon" :size="96" class="w-full h-full" />
+                <div class="relative w-full flex-1 min-h-0 flex items-center justify-center">
+                  <FoodIcon
+                    :icon="item.icon"
+                    :size="128"
+                    class="absolute left-1/2 top-1/2 w-[145%] h-[145%] max-w-none -translate-x-1/2 -translate-y-1/2"
+                  />
                 </div>
-                <p class="m-0 font-black text-[0.62rem] leading-none">
+                <p class="relative z-10 m-0 font-black text-[0.62rem] leading-none">
                   {{ currency.format(item.price) }}
                 </p>
                 <span
                   v-if="isSelected(item.id)"
-                  class="absolute top-1 right-1 w-4 h-4 bg-ink text-white flex items-center justify-center font-black text-[0.6rem]"
+                  class="absolute z-20 top-1 right-1 w-4 h-4 bg-ink text-white flex items-center justify-center font-black text-[0.6rem]"
                   aria-hidden="true"
                 >
                   ✓
@@ -419,22 +534,62 @@ function reset() {
           </template>
         </template>
 
-        <div v-else class="grid grid-cols-2 gap-2 px-3.5 pb-3">
-          <button
-            v-for="option in SIZE_OPTIONS"
-            :key="option.key"
-            type="button"
-            class="flex flex-col items-start gap-0.5 bg-white border-[3px] border-ink px-2.5 py-2 shadow-[3px_3px_0_#000] cursor-pointer text-left active:translate-x-0.5 active:translate-y-0.5 active:shadow-none"
-            :class="size === option.key ? 'bg-accent' : ''"
-            :aria-pressed="size === option.key"
-            @click="size = option.key"
-          >
-            <span class="text-[0.82rem] font-black uppercase leading-none">{{ option.label }}</span>
-            <span class="text-[0.62rem] font-bold uppercase text-muted">
-              Maks {{ option.max }} kue
-            </span>
-          </button>
-        </div>
+        <template v-else-if="tab === 'kardus'">
+          <div class="grid grid-cols-2 gap-2 px-3.5 pb-3">
+            <button
+              v-for="option in SIZE_OPTIONS"
+              :key="option.key"
+              type="button"
+              class="flex flex-col items-start gap-0.5 bg-white border-[3px] border-ink px-2.5 py-2 shadow-[3px_3px_0_#000] cursor-pointer text-left active:translate-x-0.5 active:translate-y-0.5 active:shadow-none"
+              :class="size === option.key ? 'bg-accent' : ''"
+              :aria-pressed="size === option.key"
+              @click="size = option.key"
+            >
+              <span class="text-[0.82rem] font-black uppercase leading-none">{{ option.label }}</span>
+              <span class="text-[0.62rem] font-bold uppercase text-muted">
+                Maks {{ option.max }} kue
+              </span>
+            </button>
+          </div>
+        </template>
+
+        <template v-else>
+          <p v-if="isPending && !stock.length" class="empty-text px-3.5">Memuat kue...</p>
+          <p v-else-if="!stock.length" class="empty-text px-3.5">
+            Belum ada kue tersedia hari ini.
+          </p>
+          <div v-else class="flex h-full gap-2 overflow-x-auto px-3.5 pb-3 snap-x snap-proximity">
+            <button
+              v-for="preset in PACKAGE_PRESETS"
+              :key="preset.name"
+              type="button"
+              class="shrink-0 snap-start w-[calc((100%-16px)/3)] min-w-[104px] flex flex-col items-start text-left border-[3px] border-ink p-2.5 shadow-[3px_3px_0_#000] cursor-pointer active:translate-x-0.5 active:translate-y-0.5 active:shadow-none"
+              :class="isPackageActive(preset) ? 'bg-accent' : 'bg-white'"
+              :aria-pressed="isPackageActive(preset)"
+              @click="applyPackage(preset)"
+            >
+              <span class="text-[0.78rem] font-black uppercase leading-none">
+                {{ preset.name }}
+              </span>
+              <div class="mt-1 flex -space-x-1.5" aria-hidden="true">
+                <FoodIcon
+                  v-for="item in resolvePackageItems(preset)"
+                  :key="item.id"
+                  :icon="item.icon"
+                  :size="30"
+                  class="shrink-0 drop-shadow-[1px_1px_0_rgba(0,0,0,0.25)]"
+                />
+              </div>
+              <span class="mt-1 text-[0.58rem] font-semibold leading-tight text-muted">
+                {{ preset.items.join(', ') }}
+              </span>
+              <span class="mt-auto pt-1 text-[0.58rem] font-black uppercase">
+                {{ resolvePackageIds(preset).length }} kue
+              </span>
+            </button>
+            <div class="shrink-0 w-1.5" aria-hidden="true" />
+          </div>
+        </template>
       </div>
     </section>
   </div>
