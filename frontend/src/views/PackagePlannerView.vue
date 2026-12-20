@@ -17,7 +17,7 @@ const SIZE_OPTIONS = [
   { key: 'sedang', label: 'Sedang', max: 6 },
 ] as const
 
-const tab = ref<TabKey>('kue')
+const tab = ref<TabKey>('paket')
 const size = ref<PackageSize>('kecil')
 const maxItems = computed(
   () => SIZE_OPTIONS.find((option) => option.key === size.value)?.max ?? MAX_PACKAGE_ITEMS,
@@ -54,7 +54,7 @@ interface PackagePreset {
 const PACKAGE_PRESETS: PackagePreset[] = [
   { name: 'Basic', items: ['Risol Mayo', 'Risol Sayur', 'Piscok'] },
   { name: 'Umum', items: ['Risol Sayur', 'Lontong Sayur', 'Kue Lumpur'] },
-  { name: 'Gen Z', items: ['Risol Mayo', 'Bolu Ketan Hitam', 'Lontong Sayur'] },
+  { name: 'Gen Z', items: ['Risol Mayo', 'Risol Sayur', 'Bolu Ketan Hitam'] },
 ]
 
 const PACKAGE_ALIASES: Record<string, string[]> = {
@@ -68,19 +68,29 @@ function normalizeName(value: string) {
 
 function resolvePackageItems(preset: PackagePreset): FoodStock[] {
   const items: FoodStock[] = []
+  const taken = new Set<string>()
+
   for (const name of preset.items) {
     const key = normalizeName(name)
     const candidates = [key, ...(PACKAGE_ALIASES[key] ?? []).map(normalizeName)]
-    const item = stock.value.find((stockItem) =>
-      candidates.includes(normalizeName(stockItem.name)),
+    const item = stock.value.find(
+      (stockItem) => candidates.includes(normalizeName(stockItem.name)) && !taken.has(stockItem.id),
     )
-    if (item) items.push(item)
+    if (item) {
+      items.push(item)
+      taken.add(item.id)
+    }
   }
+
   return items
 }
 
 function resolvePackageIds(preset: PackagePreset): string[] {
-  return [...new Set(resolvePackageItems(preset).map((item) => item.id))]
+  return resolvePackageItems(preset).map((item) => item.id)
+}
+
+function resolvePackageTotal(preset: PackagePreset): number {
+  return resolvePackageItems(preset).reduce((sum, item) => sum + item.price, 0)
 }
 
 function applyPackage(preset: PackagePreset) {
@@ -102,30 +112,17 @@ const currency = new Intl.NumberFormat('id-ID', {
   maximumFractionDigits: 0,
 })
 
-const expanded = ref(true)
-const dragging = ref(false)
-const dragHeight = ref(0)
-
 const SHEET_MAX_VH = 30
 const SHEET_MIN_PX = 132
 
-const handleEl = ref<HTMLElement | null>(null)
 const stageEl = ref<HTMLElement | null>(null)
 const viewportW = ref(0)
 const viewportH = ref(0)
 const stageW = ref(0)
 const stageH = ref(0)
-const handleH = ref(0)
 
-const expandedHeight = computed(() =>
-  Math.max(SHEET_MIN_PX, Math.round((viewportH.value * SHEET_MAX_VH) / 100)),
-)
-const collapsedHeight = computed(() => {
-  const peek = handleH.value ? handleH.value + 8 : SHEET_MIN_PX
-  return Math.min(expandedHeight.value, peek)
-})
 const sheetHeight = computed(() =>
-  dragging.value ? dragHeight.value : expanded.value ? expandedHeight.value : collapsedHeight.value,
+  Math.max(SHEET_MIN_PX, Math.round((viewportH.value * SHEET_MAX_VH) / 100)),
 )
 
 const kardusSide = computed(() => {
@@ -158,23 +155,16 @@ const sizeLabel = computed(() => (size.value === 'sedang' ? 'Sedang' : 'Kecil'))
 function measure() {
   viewportW.value = window.innerWidth
   viewportH.value = window.innerHeight
-  handleH.value = handleEl.value?.offsetHeight ?? 0
   stageW.value = stageEl.value?.clientWidth ?? 0
   stageH.value = stageEl.value?.clientHeight ?? 0
 }
 
-let handleObserver: ResizeObserver | null = null
 let stageObserver: ResizeObserver | null = null
 
 function observeElements() {
-  handleObserver?.disconnect()
   stageObserver?.disconnect()
-  handleObserver = stageObserver = null
+  stageObserver = null
 
-  if (handleEl.value) {
-    handleObserver = new ResizeObserver(measure)
-    handleObserver.observe(handleEl.value)
-  }
   if (stageEl.value) {
     stageObserver = new ResizeObserver(measure)
     stageObserver.observe(stageEl.value)
@@ -198,42 +188,12 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', measure)
-  handleObserver?.disconnect()
   stageObserver?.disconnect()
 })
 
 watch(maxItems, (max) => {
   if (selectedIds.value.length > max) selectedIds.value = selectedIds.value.slice(0, max)
 })
-
-let startY = 0
-let startHeight = 0
-let moved = false
-
-function onPointerDown(event: PointerEvent) {
-  dragging.value = true
-  moved = false
-  startY = event.clientY
-  startHeight = sheetHeight.value
-  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
-}
-
-function onPointerMove(event: PointerEvent) {
-  if (!dragging.value) return
-  const delta = startY - event.clientY
-  if (Math.abs(delta) > 4) moved = true
-  dragHeight.value = Math.min(
-    expandedHeight.value,
-    Math.max(collapsedHeight.value, startHeight + delta),
-  )
-}
-
-function onPointerUp() {
-  if (!dragging.value) return
-  const mid = (expandedHeight.value + collapsedHeight.value) / 2
-  expanded.value = moved ? dragHeight.value > mid : !expanded.value
-  dragging.value = false
-}
 
 function isSelected(id: string) {
   return selectedIds.value.includes(id)
@@ -403,27 +363,10 @@ function reset() {
 
     <section
       class="mx-3.5 mb-3 shrink-0 bg-white border-[3px] border-ink shadow-[5px_5px_0_#000] overflow-hidden flex flex-col sm:mx-5"
-      :class="dragging ? 'transition-none' : 'transition-[height] duration-200'"
       :style="{ height: `${sheetHeight}px` }"
     >
-      <div
-        ref="handleEl"
-        class="shrink-0 px-3.5 pt-2 pb-2 cursor-grab active:cursor-grabbing select-none"
-        style="touch-action: none"
-        role="button"
-        tabindex="0"
-        :aria-expanded="expanded"
-        aria-controls="sheet-body"
-        @pointerdown="onPointerDown"
-        @pointermove="onPointerMove"
-        @pointerup="onPointerUp"
-        @pointercancel="onPointerUp"
-        @keydown.enter.prevent="expanded = !expanded"
-        @keydown.space.prevent="expanded = !expanded"
-      >
-        <span class="block w-10 h-1.5 bg-ink/30 mx-auto" aria-hidden="true" />
-
-        <div class="mt-1.5 flex items-end justify-between gap-3">
+      <div class="shrink-0 px-3.5 pt-2.5 pb-2">
+        <div class="flex items-end justify-between gap-3">
           <div>
             <h2 class="m-0 text-[0.95rem] font-black uppercase">Racik Kardus</h2>
             <p class="m-0 text-[0.64rem] font-bold text-muted">
@@ -440,20 +383,8 @@ function reset() {
             type="button"
             role="tab"
             class="tab-btn"
-            :class="tab === 'kue' ? 'active' : ''"
-            :aria-selected="tab === 'kue'"
-            @pointerdown.stop
-            @click="tab = 'kue'"
-          >
-            Kue
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="tab-btn"
             :class="tab === 'paket' ? 'active' : ''"
             :aria-selected="tab === 'paket'"
-            @pointerdown.stop
             @click="tab = 'paket'"
           >
             Paket
@@ -462,9 +393,18 @@ function reset() {
             type="button"
             role="tab"
             class="tab-btn"
+            :class="tab === 'kue' ? 'active' : ''"
+            :aria-selected="tab === 'kue'"
+            @click="tab = 'kue'"
+          >
+            Kue
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tab-btn"
             :class="tab === 'kardus' ? 'active' : ''"
             :aria-selected="tab === 'kardus'"
-            @pointerdown.stop
             @click="tab = 'kardus'"
           >
             Kardus
@@ -472,7 +412,10 @@ function reset() {
         </div>
       </div>
 
-      <div id="sheet-body" class="flex-1 min-h-0 overflow-x-auto overflow-y-hidden overscroll-contain">
+      <div
+        id="sheet-body"
+        class="flex-1 min-h-0 overflow-x-auto overflow-y-hidden overscroll-contain scroll-pl-3.5"
+      >
         <template v-if="tab === 'kue'">
           <p v-if="isPending && !stock.length" class="empty-text px-3.5">Memuat kue...</p>
           <template v-else>
@@ -484,9 +427,13 @@ function reset() {
                 v-for="item in stock"
                 :key="item.id"
                 type="button"
-                class="relative shrink-0 snap-start flex flex-col items-center text-center bg-white border-[3px] border-ink px-1 py-1.5 shadow-[3px_3px_0_#000] cursor-pointer active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none disabled:active:translate-x-0 disabled:active:translate-y-0 overflow-hidden"
+                class="relative shrink-0 snap-start flex flex-col items-center text-center border-[3px] border-ink px-1 py-1.5 cursor-pointer active:translate-x-0.5 active:translate-y-0.5 disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-x-0 disabled:active:translate-y-0 overflow-hidden"
                 :style="{ flexBasis: 'calc((100% - 24px) / 3.5)' }"
-                :class="isSelected(item.id) ? 'bg-accent -translate-y-0.5' : ''"
+                :class="
+                  isSelected(item.id)
+                    ? 'bg-accent shadow-none -translate-y-0.5'
+                    : 'bg-white shadow-[3px_3px_0_#000]'
+                "
                 :disabled="!isSelected(item.id) && atCapacity"
                 :aria-pressed="isSelected(item.id)"
                 @click="toggle(item.id)"
@@ -540,14 +487,25 @@ function reset() {
               v-for="option in SIZE_OPTIONS"
               :key="option.key"
               type="button"
-              class="flex flex-col items-start gap-0.5 bg-white border-[3px] border-ink px-2.5 py-2 shadow-[3px_3px_0_#000] cursor-pointer text-left active:translate-x-0.5 active:translate-y-0.5 active:shadow-none"
-              :class="size === option.key ? 'bg-accent' : ''"
+              class="relative flex flex-col items-start gap-0.5 border-[3px] border-ink px-2.5 py-2 cursor-pointer text-left active:translate-x-0.5 active:translate-y-0.5"
+              :class="
+                size === option.key
+                  ? 'bg-accent shadow-none translate-x-0.5 translate-y-0.5'
+                  : 'bg-white shadow-[3px_3px_0_#000]'
+              "
               :aria-pressed="size === option.key"
               @click="size = option.key"
             >
               <span class="text-[0.82rem] font-black uppercase leading-none">{{ option.label }}</span>
-              <span class="text-[0.62rem] font-bold uppercase text-muted">
+              <span class="text-[0.62rem] font-bold uppercase leading-none text-muted">
                 Maks {{ option.max }} kue
+              </span>
+              <span
+                v-if="size === option.key"
+                class="absolute top-1 right-1 w-4 h-4 bg-ink text-white flex items-center justify-center font-black text-[0.6rem]"
+                aria-hidden="true"
+              >
+                ✓
               </span>
             </button>
           </div>
@@ -558,33 +516,44 @@ function reset() {
           <p v-else-if="!stock.length" class="empty-text px-3.5">
             Belum ada kue tersedia hari ini.
           </p>
-          <div v-else class="flex h-full gap-2 overflow-x-auto px-3.5 pb-3 snap-x snap-proximity">
+          <div v-else class="flex h-full gap-2 px-3.5 pb-3 snap-x snap-proximity">
             <button
               v-for="preset in PACKAGE_PRESETS"
               :key="preset.name"
               type="button"
-              class="shrink-0 snap-start w-[calc((100%-16px)/3)] min-w-[104px] flex flex-col items-start text-left border-[3px] border-ink p-2.5 shadow-[3px_3px_0_#000] cursor-pointer active:translate-x-0.5 active:translate-y-0.5 active:shadow-none"
+              class="shrink-0 snap-start flex flex-col items-start text-left border-[3px] border-ink p-2.5 shadow-[3px_3px_0_#000] cursor-pointer active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-x-0 disabled:active:translate-y-0 disabled:shadow-[3px_3px_0_#000]"
+              :style="{ flexBasis: 'calc((100% - 16px) / 3)' }"
               :class="isPackageActive(preset) ? 'bg-accent' : 'bg-white'"
               :aria-pressed="isPackageActive(preset)"
+              :disabled="!resolvePackageItems(preset).length"
               @click="applyPackage(preset)"
             >
               <span class="text-[0.78rem] font-black uppercase leading-none">
                 {{ preset.name }}
               </span>
-              <div class="mt-1 flex -space-x-1.5" aria-hidden="true">
+              <div class="mt-1.5 flex -space-x-2" aria-hidden="true">
                 <FoodIcon
                   v-for="item in resolvePackageItems(preset)"
                   :key="item.id"
                   :icon="item.icon"
-                  :size="30"
+                  :size="34"
                   class="shrink-0 drop-shadow-[1px_1px_0_rgba(0,0,0,0.25)]"
                 />
               </div>
-              <span class="mt-1 text-[0.58rem] font-semibold leading-tight text-muted">
-                {{ preset.items.join(', ') }}
+              <span class="mt-1.5 text-[0.58rem] font-semibold leading-tight text-muted line-clamp-2">
+                {{
+                  resolvePackageItems(preset).length
+                    ? resolvePackageItems(preset).map((item) => item.name).join(', ')
+                    : 'Kue belum tersedia'
+                }}
               </span>
-              <span class="mt-auto pt-1 text-[0.58rem] font-black uppercase">
-                {{ resolvePackageIds(preset).length }} kue
+              <span class="mt-auto pt-1.5 flex items-baseline justify-between gap-2 w-full">
+                <span class="text-[0.62rem] font-black leading-none tabular-nums">
+                  {{ currency.format(resolvePackageTotal(preset)) }}
+                </span>
+                <span class="text-[0.54rem] font-black uppercase leading-none text-muted">
+                  {{ resolvePackageIds(preset).length }} kue
+                </span>
               </span>
             </button>
             <div class="shrink-0 w-1.5" aria-hidden="true" />

@@ -2,6 +2,10 @@
 import { computed, ref } from 'vue'
 import { type Food } from '../lib/api'
 import FoodIcon from '../components/FoodIcon.vue'
+import IncomeChart from '../components/IncomeChart.vue'
+import IncomeDetailModal from '../components/IncomeDetailModal.vue'
+import LeaderboardSettingsPanel from '../components/LeaderboardSettingsPanel.vue'
+import { weeklyRange, type IncomeRange } from '../lib/income'
 import { useCreateFoodMutation, useDeleteFoodMutation, useFoodsQuery, useUpdateFoodMutation } from '../lib/queries'
 
 const ICON_OPTIONS = [
@@ -37,6 +41,15 @@ const editForm = ref({ name: '', price: 0, icon: 'generic' })
 const editError = ref('')
 
 const deleteTarget = ref<Food | null>(null)
+
+const chartType = ref<'weekly' | 'monthly'>('weekly')
+const detailOpen = ref(false)
+const detailRange = ref<IncomeRange>(weeklyRange())
+
+function openDetail(range: IncomeRange) {
+  detailRange.value = range
+  detailOpen.value = true
+}
 
 function openEdit(f: Food) {
   editing.value = f
@@ -96,6 +109,11 @@ async function addFood() {
 </script>
 
 <template>
+  <IncomeChart v-model:type="chartType" @detail="openDetail" />
+  <IncomeDetailModal v-if="detailOpen" :initial="detailRange" @close="detailOpen = false" />
+
+  <LeaderboardSettingsPanel />
+
   <section class="panel">
     <h2 class="panel-title">Kelola Menu &amp; Harga</h2>
     <p v-if="errorMsg" class="error-text mb-2">{{ errorMsg }}</p>

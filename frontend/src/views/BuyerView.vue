@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import type { Order } from '../lib/api'
+import type { Badge, Order } from '../lib/api'
 import CustomerAvatar from '../components/CustomerAvatar.vue'
 import FoodIcon from '../components/FoodIcon.vue'
 import { isLoggedIn } from '../lib/auth'
-import { useBuyerSummaryQuery, useCustomerOrdersQuery } from '../lib/queries'
+import { useBadgesQuery, useBuyerSummaryQuery, useCustomerOrdersQuery } from '../lib/queries'
 
-type Range = 'daily' | 'weekly' | 'all'
+type Range = 'daily' | 'weekly' | 'all' | 'special'
 
 const appVersion = __APP_VERSION__
 
@@ -15,6 +15,17 @@ const { data: summaryData } = useBuyerSummaryQuery()
 const summary = computed(() => summaryData.value)
 const buyerSummaries = computed(() => summary.value?.pending ?? [])
 const stock = computed(() => summary.value?.stock ?? [])
+
+const { data: badgesData } = useBadgesQuery()
+const badges = computed(() => badgesData.value ?? [])
+const badgeById = computed(() => new Map(badges.value.map((b) => [b.id, b])))
+
+function badgesOf(badgeIds: string[]): Badge[] {
+  return badgeIds
+    .map((id) => badgeById.value.get(id))
+    .filter((badge): badge is Badge => badge !== undefined)
+}
+
 const menuOpen = ref(false)
 const leaderboardOpen = ref(false)
 const stockOpen = ref(false)
@@ -36,11 +47,6 @@ function openFromMenu(target: 'leaderboard' | 'stock' | 'qr') {
 function goToDashboard() {
   menuOpen.value = false
   router.push('/owner/dashboard')
-}
-
-function goToPackagePlanner() {
-  menuOpen.value = false
-  router.push('/paket')
 }
 const qrImageSrc = '/images/qr-payment.jpeg'
 const historyCustomer = ref<string | null>(null)
@@ -156,6 +162,15 @@ const rangeLabel = computed(() => {
 
 const leaderboard = computed(() => {
   if (!summary.value) return []
+  if (range.value === 'special') {
+    return summary.value.allTime
+      .filter((c) => c.badgeIds.length > 0)
+      .sort(
+        (a, b) =>
+          b.badgeIds.length - a.badgeIds.length ||
+          a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }),
+      )
+  }
   if (range.value === 'daily') return summary.value.today
   if (range.value === 'weekly') return summary.value.week
   return summary.value.allTime
@@ -257,15 +272,6 @@ function rankClass(idx: number) {
         </div>
 
         <div class="flex flex-col gap-2.5">
-          <button
-            type="button"
-            class="flex items-center gap-3 bg-cyan border-2 border-ink px-3 py-2.5 text-ink font-extrabold cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
-            @click="goToPackagePlanner"
-          >
-            <img src="/icons/kardus.png" alt="" class="w-[22px] h-[22px] object-contain" />
-            Racik Paket
-          </button>
-
           <button
             type="button"
             class="flex items-center gap-3 bg-accent border-2 border-ink px-3 py-2.5 text-ink font-extrabold cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
@@ -415,6 +421,14 @@ function rankClass(idx: number) {
           >
             All Time
           </button>
+          <button
+            type="button"
+            class="tab-btn"
+            :class="{ active: range === 'special' }"
+            @click="range = 'special'"
+          >
+            Spesial
+          </button>
         </div>
 
         <p v-if="rangeLabel" class="text-center font-extrabold text-[0.8rem] text-muted uppercase mb-3.5">
@@ -426,7 +440,7 @@ function rankClass(idx: number) {
           <li
             v-for="(c, idx) in leaderboard"
             :key="c.name"
-            class="flex items-center gap-3 border-2 border-ink px-3 py-2 bg-white"
+            class="flex flex-wrap items-center gap-3 border-2 border-ink px-3 py-2 bg-white"
           >
             <span
               class="w-6.5 h-6.5 shrink-0 flex items-center justify-center font-black text-[0.85rem] border-2 border-ink"
@@ -439,8 +453,38 @@ function rankClass(idx: number) {
             </span>
             <CustomerAvatar :name="c.name" :size="36" />
             <span class="font-bold">{{ c.name }}</span>
+            <div v-if="c.badgeIds.length" class="ml-auto flex flex-wrap justify-end gap-1">
+              <span
+                v-for="b in badgesOf(c.badgeIds)"
+                :key="b.id"
+                class="flex items-center gap-1 bg-accent text-accent2 border-2 border-ink px-1.5 py-0.5 text-[0.6rem] font-black uppercase shadow-[2px_2px_0_#ff4d6d]"
+                :title="b.description"
+              >
+                <span>{{ b.icon }}</span>
+                {{ b.label }}
+              </span>
+            </div>
           </li>
         </ul>
+
+        <div v-if="badges.length" class="mt-4 border-[3px] border-ink bg-cream p-3">
+          <h4 class="m-0 mb-2 text-[0.78rem] font-black uppercase">Arti Badge</h4>
+          <ul class="list-none m-0 p-0 flex flex-col gap-2">
+            <li v-for="b in badges" :key="b.id" class="flex items-start gap-2">
+              <span
+                class="w-7 h-7 shrink-0 flex items-center justify-center bg-accent border-2 border-ink text-[0.9rem] shadow-[2px_2px_0_#ff4d6d]"
+              >
+                {{ b.icon }}
+              </span>
+              <div class="min-w-0">
+                <p class="m-0 text-[0.75rem] font-extrabold uppercase">{{ b.label }}</p>
+                <p class="m-0 text-[0.7rem] font-semibold text-muted">
+                  {{ b.description || 'Tanpa penjelasan' }}
+                </p>
+              </div>
+            </li>
+          </ul>
+        </div>
       </div>
     </div>
 

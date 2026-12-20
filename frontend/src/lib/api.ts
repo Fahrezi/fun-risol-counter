@@ -59,6 +59,20 @@ export interface StockHistoryEntry {
 export interface BuyerSummaryEntry {
   name: string
   total: number
+  badgeIds: string[]
+}
+
+export interface LeaderboardSetting {
+  name: string
+  hidden: boolean
+  badgeIds: string[]
+}
+
+export interface Badge {
+  id: string
+  label: string
+  icon: string
+  description: string
 }
 
 export interface BuyerSummary {
@@ -69,6 +83,35 @@ export interface BuyerSummary {
   allTime: BuyerSummaryEntry[]
   today: BuyerSummaryEntry[]
   week: BuyerSummaryEntry[]
+}
+
+export type IncomeBucketType = 'day' | 'month'
+
+export interface IncomeBucket {
+  key: string
+  expectation: number
+  realization: number
+}
+
+export interface IncomeCustomer {
+  name: string
+  expectation: number
+  realization: number
+}
+
+export interface IncomeStats {
+  bucket: IncomeBucketType
+  from: string
+  to: string
+  totals: { expectation: number; realization: number }
+  buckets: IncomeBucket[]
+  customers: IncomeCustomer[]
+}
+
+export interface IncomeStatsParams {
+  from: string
+  to: string
+  bucket: IncomeBucketType
 }
 
 const BASE = import.meta.env.VITE_API_BASE ?? '/api'
@@ -125,6 +168,30 @@ export const api = {
     request<Customer>('/customers', { method: 'POST', body: JSON.stringify(data) }),
 
   getBuyerSummary: () => request<BuyerSummary>('/buyer/summary'),
+  getLeaderboardSettings: () => request<LeaderboardSetting[]>('/leaderboard/settings'),
+  updateLeaderboardSetting: (data: Pick<LeaderboardSetting, 'name' | 'hidden'>) =>
+    request<LeaderboardSetting>('/leaderboard/settings', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  getBadges: () => request<Badge[]>('/badges'),
+  createBadge: (data: { label: string; icon: string; description: string }) =>
+    request<Badge>('/badges', { method: 'POST', body: JSON.stringify(data) }),
+  deleteBadge: (id: string) => request<{ ok: boolean }>(`/badges/${id}`, { method: 'DELETE' }),
+  setCustomerBadges: (data: { name: string; badgeIds: string[] }) =>
+    request<{ name: string; badgeIds: string[] }>('/customer-badges', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getIncomeStats: (params: IncomeStatsParams) => {
+    const search = new URLSearchParams({
+      from: params.from,
+      to: params.to,
+      bucket: params.bucket,
+    })
+    return request<IncomeStats>(`/stats/income?${search.toString()}`)
+  },
 
   verifySecret: (value: string) =>
     request<{ ok: boolean; attemptsLeft?: number; lockedUntil?: string }>('/auth/verify', {

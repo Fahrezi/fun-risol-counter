@@ -62,6 +62,18 @@ interface BuyerTotalsRow {
   week: number;
 }
 
+interface LeaderboardSettingRow {
+  name: string;
+  hidden: number;
+}
+
+interface BadgeRow {
+  id: string;
+  label: string;
+  icon: string;
+  description: string;
+}
+
 const app = new Hono<{ Bindings: Bindings }>();
 
 app.use(
@@ -102,6 +114,13 @@ function jakartaWeekRange(): { start: string; end: string } {
   const end = new Date(start);
   end.setUTCDate(end.getUTCDate() + 6);
   return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+}
+
+function jakartaDayBounds(from: string, to: string): { startIso: string; endIso: string } {
+  return {
+    startIso: new Date(`${from}T00:00:00+07:00`).toISOString(),
+    endIso: new Date(`${to}T23:59:59.999+07:00`).toISOString(),
+  };
 }
 
 function summaryCacheKey(c: Context<{ Bindings: Bindings }>): Request {
@@ -395,6 +414,134 @@ app.get('/stock/history', async (c) => {
   );
 });
 
+// --- badges ---
+
+async function readBadges(db: D1Database): Promise<BadgeRow[]> {
+  const { results } = await db
+    .prepare('SELECT id, label, icon, description FROM badges ORDER BY rowid ASC')
+    .all<BadgeRow>();
+  return results;
+}
+
+async function readBadgesByName(db: D1Database): Promise<Map<string, string[]>> {
+  const { results } = await db
+    .prepare('SELECT customer_name, badge_id FROM customer_badges')
+    .all<{ customer_name: string; badge_id: string }>();
+  const byName = new Map<string, string[]>();
+  for (const row of results) {
+    const list = byName.get(row.customer_name) ?? [];
+    list.push(row.badge_id);
+    byName.set(row.customer_name, list);
+  }
+  return byName;
+}
+
+app.get('/badges', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  return c.json(await readBadges(c.env.DB));
+});
+
+app.post('/badges', async (c) => {
+  const body = await c.req.json<{ label?: string; icon?: string; description?: string }>();
+  const label = body.label?.trim();
+  const icon = body.icon?.trim();
+  if (!label) return c.json({ message: 'label required' }, 400);
+  if (!icon) return c.json({ message: 'icon required' }, 400);
+
+  const badge: BadgeRow = {
+    id: crypto.randomUUID(),
+    label,
+    icon,
+    description: body.description?.trim() ?? '',
+  };
+  await c.env.DB.prepare(
+    'INSERT INTO badges (id, label, icon, description, created_at) VALUES (?, ?, ?, ?, ?)',
+  )
+    .bind(badge.id, badge.label, badge.icon, badge.description, new Date().toISOString())
+    .run();
+  purgeBuyerSummary(c);
+  return c.json(badge);
+});
+
+app.delete('/badges/:id', async (c) => {
+  const id = c.req.param('id');
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM customer_badges WHERE badge_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM badges WHERE id = ?').bind(id),
+  ]);
+  purgeBuyerSummary(c);
+  return c.json({ ok: true });
+});
+
+app.post('/customer-badges', async (c) => {
+  const body = await c.req.json<{ name?: string; badgeIds?: string[] }>();
+  const name = body.name?.trim();
+  if (!name) return c.json({ message: 'name required' }, 400);
+
+  const known = new Set((await readBadges(c.env.DB)).map((b) => b.id));
+  const badgeIds = [...new Set(body.badgeIds ?? [])].filter(
+    (id) => typeof id === 'string' && known.has(id),
+  );
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM customer_badges WHERE customer_name = ?').bind(name),
+    ...badgeIds.map((badgeId) =>
+      c.env.DB.prepare('INSERT INTO customer_badges (customer_name, badge_id) VALUES (?, ?)').bind(
+        name,
+        badgeId,
+      ),
+    ),
+  ]);
+  purgeBuyerSummary(c);
+  return c.json({ name, badgeIds });
+});
+
+// --- leaderboard settings ---
+
+app.get('/leaderboard/settings', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  const [namesResult, badgesByName] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT n.name AS name, COALESCE(ls.hidden, 0) AS hidden
+       FROM (
+         SELECT name FROM customers
+         UNION
+         SELECT list_name FROM orders
+       ) n
+       LEFT JOIN leaderboard_settings ls ON ls.name = n.name
+       ORDER BY n.name COLLATE NOCASE ASC`,
+    ).all<LeaderboardSettingRow>(),
+    readBadgesByName(c.env.DB),
+  ]);
+
+  return c.json(
+    namesResult.results.map((r) => ({
+      name: r.name,
+      hidden: r.hidden !== 0,
+      badgeIds: badgesByName.get(r.name) ?? [],
+    })),
+  );
+});
+
+app.post('/leaderboard/settings', async (c) => {
+  const body = await c.req.json<{ name?: string; hidden?: boolean }>();
+  const name = body.name?.trim();
+  if (!name) return c.json({ message: 'name required' }, 400);
+
+  const hidden = body.hidden ? 1 : 0;
+  await c.env.DB.prepare(
+    `INSERT INTO leaderboard_settings (name, hidden) VALUES (?, ?)
+     ON CONFLICT(name) DO UPDATE SET hidden = excluded.hidden`,
+  )
+    .bind(name, hidden)
+    .run();
+  purgeBuyerSummary(c);
+
+  const badgesByName = await readBadgesByName(c.env.DB);
+  return c.json({ name, hidden: hidden !== 0, badgeIds: badgesByName.get(name) ?? [] });
+});
+
+
 // --- buyer summary ---
 
 app.get('/buyer/summary', async (c) => {
@@ -421,20 +568,28 @@ app.get('/buyer/summary', async (c) => {
 
   const { results } = await c.env.DB.prepare(
     `SELECT
-       list_name AS name,
-       SUM(total) AS all_time,
-       SUM(CASE WHEN status = 'pending' THEN total ELSE 0 END) AS pending,
-       SUM(CASE WHEN date(created_at, '+7 hours') = ? THEN total ELSE 0 END) AS today,
-       SUM(CASE WHEN date(created_at, '+7 hours') BETWEEN ? AND ? THEN total ELSE 0 END) AS week
-     FROM orders
-     GROUP BY list_name`,
+       o.list_name AS name,
+       SUM(o.total) AS all_time,
+       SUM(CASE WHEN o.status = 'pending' THEN o.total ELSE 0 END) AS pending,
+       SUM(CASE WHEN date(o.created_at, '+7 hours') = ? THEN o.total ELSE 0 END) AS today,
+       SUM(CASE WHEN date(o.created_at, '+7 hours') BETWEEN ? AND ? THEN o.total ELSE 0 END) AS week
+     FROM orders o
+     LEFT JOIN leaderboard_settings ls ON ls.name = o.list_name
+     WHERE COALESCE(ls.hidden, 0) = 0
+     GROUP BY o.list_name`,
   )
     .bind(today, start, end)
     .all<BuyerTotalsRow>();
 
+  const badgesByName = await readBadgesByName(c.env.DB);
+
   const toEntries = (pick: (row: BuyerTotalsRow) => number) =>
     results
-      .map((row) => ({ name: row.name, total: pick(row) }))
+      .map((row) => ({
+        name: row.name,
+        total: pick(row),
+        badgeIds: badgesByName.get(row.name) ?? [],
+      }))
       .filter((row) => row.total > 0)
       .sort((a, b) => b.total - a.total);
 
@@ -457,6 +612,93 @@ app.get('/buyer/summary', async (c) => {
   res.headers.set('X-Cache', 'MISS');
   c.executionCtx.waitUntil(cache.put(key, res.clone()).catch(() => undefined));
   return res;
+});
+
+// --- income stats ---
+
+interface IncomeBucketRow {
+  key: string;
+  expectation: number;
+  realization: number;
+}
+
+interface IncomeCustomerRow {
+  name: string;
+  expectation: number;
+  realization: number;
+}
+
+const INCOME_GROUP_EXPR = {
+  day: "date(created_at, '+7 hours')",
+  month: "substr(date(created_at, '+7 hours'), 1, 7)",
+} as const;
+
+app.get('/stats/income', async (c) => {
+  c.header('Cache-Control', 'no-store');
+
+  const from = c.req.query('from') ?? '';
+  const to = c.req.query('to') ?? '';
+  const bucketParam = c.req.query('bucket') ?? 'day';
+  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+
+  if (!datePattern.test(from) || !datePattern.test(to)) {
+    return c.json({ message: 'from and to must be YYYY-MM-DD' }, 400);
+  }
+  if (bucketParam !== 'day' && bucketParam !== 'month') {
+    return c.json({ message: 'bucket must be day or month' }, 400);
+  }
+  if (from > to) return c.json({ message: 'from must be before or equal to to' }, 400);
+
+  const { startIso, endIso } = jakartaDayBounds(from, to);
+  if (Number.isNaN(new Date(startIso).getTime()) || Number.isNaN(new Date(endIso).getTime())) {
+    return c.json({ message: 'from and to must be valid dates' }, 400);
+  }
+  const spanDays =
+    (new Date(`${to}T00:00:00+07:00`).getTime() -
+      new Date(`${from}T00:00:00+07:00`).getTime()) /
+    86_400_000;
+  if (spanDays > 366) return c.json({ message: 'range must be 366 days or less' }, 400);
+
+  const { results: buckets } = await c.env.DB.prepare(
+    `SELECT ${INCOME_GROUP_EXPR[bucketParam]} AS key,
+       SUM(total) AS expectation,
+       SUM(CASE WHEN status = 'settled' THEN total ELSE 0 END) AS realization
+     FROM orders
+     WHERE created_at >= ? AND created_at <= ?
+     GROUP BY key
+     ORDER BY key ASC`,
+  )
+    .bind(startIso, endIso)
+    .all<IncomeBucketRow>();
+
+  const { results: customers } = await c.env.DB.prepare(
+    `SELECT list_name AS name,
+       SUM(total) AS expectation,
+       SUM(CASE WHEN status = 'settled' THEN total ELSE 0 END) AS realization
+     FROM orders
+     WHERE created_at >= ? AND created_at <= ?
+     GROUP BY list_name
+     ORDER BY realization DESC, expectation DESC`,
+  )
+    .bind(startIso, endIso)
+    .all<IncomeCustomerRow>();
+
+  const totals = buckets.reduce(
+    (acc, row) => ({
+      expectation: acc.expectation + row.expectation,
+      realization: acc.realization + row.realization,
+    }),
+    { expectation: 0, realization: 0 },
+  );
+
+  return c.json({
+    bucket: bucketParam,
+    from,
+    to,
+    totals,
+    buckets,
+    customers,
+  });
 });
 
 // --- orders ---

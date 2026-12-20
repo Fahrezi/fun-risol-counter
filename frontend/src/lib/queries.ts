@@ -5,6 +5,9 @@ import {
   type Customer,
   type Food,
   type FoodStock,
+  type IncomeStatsParams,
+  type LeaderboardSetting,
+  type Badge,
   type Order,
   type OrderFilters,
   type OrderStatus,
@@ -106,6 +109,9 @@ export const queryKeys = {
   stock: ['stock'] as const,
   stockHistory: ['stock-history'] as const,
   buyerSummary: ['buyer-summary'] as const,
+  incomeStats: ['income-stats'] as const,
+  leaderboardSettings: ['leaderboard-settings'] as const,
+  badges: ['badges'] as const,
 }
 
 export function useFoodsQuery() {
@@ -140,8 +146,132 @@ export function useBuyerSummaryQuery() {
   })
 }
 
+export function useIncomeStatsQuery(params: MaybeRefOrGetter<IncomeStatsParams>) {
+  return useQuery({
+    queryKey: computed(() => ['income-stats', toValue(params)] as const),
+    queryFn: () => api.getIncomeStats(toValue(params)),
+    staleTime: 30_000,
+    refetchOnMount: 'always',
+  })
+}
+
+export function useCustomerOrdersRangeQuery(
+  name: MaybeRefOrGetter<string | null>,
+  from: MaybeRefOrGetter<string>,
+  to: MaybeRefOrGetter<string>,
+) {
+  const bounds = computed(() => {
+    const start = toValue(from)
+    const end = toValue(to)
+    const valid = /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end)
+    return {
+      customer: toValue(name),
+      since: valid ? new Date(`${start}T00:00:00+07:00`).toISOString() : '',
+      until: valid ? new Date(`${end}T23:59:59.999+07:00`).toISOString() : '',
+    }
+  })
+
+  return useQuery({
+    queryKey: computed(() => ['orders', { range: bounds.value }] as const),
+    queryFn: () =>
+      api.getOrders({
+        customer: bounds.value.customer ?? undefined,
+        since: bounds.value.since,
+        until: bounds.value.until,
+      }),
+    enabled: computed(() => !!toValue(name) && !!toValue(from) && !!toValue(to)),
+  })
+}
+
 export function useCustomersQuery() {
   return useQuery({ queryKey: queryKeys.customers, queryFn: () => api.getCustomers() })
+}
+
+export function useLeaderboardSettingsQuery() {
+  return useQuery({
+    queryKey: queryKeys.leaderboardSettings,
+    queryFn: () => api.getLeaderboardSettings(),
+    staleTime: 0,
+    refetchOnMount: 'always',
+  })
+}
+
+export function useUpdateLeaderboardSettingMutation() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (vars: { name: string; hidden: boolean }) => api.updateLeaderboardSetting(vars),
+    onSuccess: (res) => {
+      const rows = qc.getQueryData<LeaderboardSetting[]>(queryKeys.leaderboardSettings)
+      if (rows) {
+        qc.setQueryData(
+          queryKeys.leaderboardSettings,
+          rows.map((row) => (row.name === res.name ? { ...row, ...res } : row)),
+        )
+      }
+      qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
+    },
+  })
+}
+
+export function useBadgesQuery() {
+  return useQuery({
+    queryKey: queryKeys.badges,
+    queryFn: () => api.getBadges(),
+    staleTime: 0,
+    refetchOnMount: 'always',
+  })
+}
+
+export function useCreateBadgeMutation() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (vars: { label: string; icon: string; description: string }) =>
+      api.createBadge(vars),
+    onSuccess: (badge) => {
+      const badges = qc.getQueryData<Badge[]>(queryKeys.badges)
+      if (badges) qc.setQueryData(queryKeys.badges, [...badges, badge])
+    },
+  })
+}
+
+export function useDeleteBadgeMutation() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (vars: { id: string }) => api.deleteBadge(vars.id),
+    onSuccess: (_res, vars) => {
+      const badges = qc.getQueryData<Badge[]>(queryKeys.badges)
+      if (badges) qc.setQueryData(queryKeys.badges, badges.filter((b) => b.id !== vars.id))
+
+      const rows = qc.getQueryData<LeaderboardSetting[]>(queryKeys.leaderboardSettings)
+      if (rows) {
+        qc.setQueryData(
+          queryKeys.leaderboardSettings,
+          rows.map((row) => ({
+            ...row,
+            badgeIds: row.badgeIds.filter((id) => id !== vars.id),
+          })),
+        )
+      }
+      qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
+    },
+  })
+}
+
+export function useSetCustomerBadgesMutation() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (vars: { name: string; badgeIds: string[] }) => api.setCustomerBadges(vars),
+    onSuccess: (res) => {
+      const rows = qc.getQueryData<LeaderboardSetting[]>(queryKeys.leaderboardSettings)
+      if (rows) {
+        qc.setQueryData(
+          queryKeys.leaderboardSettings,
+          rows.map((row) => (row.name === res.name ? { ...row, badgeIds: res.badgeIds } : row)),
+        )
+      }
+      qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
+    },
+  })
 }
 
 export function useStockQuery() {
@@ -220,6 +350,7 @@ export function useCreateOrderMutation() {
       qc.invalidateQueries({ queryKey: queryKeys.orders })
       qc.invalidateQueries({ queryKey: queryKeys.stock })
       qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
+      qc.invalidateQueries({ queryKey: queryKeys.incomeStats })
     },
   })
 }
@@ -233,6 +364,7 @@ export function useUpdateOrderMutation() {
       qc.invalidateQueries({ queryKey: queryKeys.orders })
       qc.invalidateQueries({ queryKey: queryKeys.stock })
       qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
+      qc.invalidateQueries({ queryKey: queryKeys.incomeStats })
     },
   })
 }
@@ -245,6 +377,7 @@ export function useDeleteOrderMutation() {
       qc.invalidateQueries({ queryKey: queryKeys.orders })
       qc.invalidateQueries({ queryKey: queryKeys.stock })
       qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
+      qc.invalidateQueries({ queryKey: queryKeys.incomeStats })
     },
   })
 }
@@ -265,6 +398,7 @@ export function useUpdateOrderStatusMutation() {
         )
       }
       qc.invalidateQueries({ queryKey: queryKeys.buyerSummary })
+      qc.invalidateQueries({ queryKey: queryKeys.incomeStats })
     },
   })
 }
